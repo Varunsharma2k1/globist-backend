@@ -14,6 +14,7 @@ const { processNotifyJob } = require('../modules/notifications/notifications.ser
 const { flushCounters } = require('../modules/engagement/engagement.service');
 const payments = require('../modules/payments/payments.service');
 const bookings = require('../modules/booking/booking.service');
+const ratings = require('../modules/reviews/ratings.service');
 
 const MAINTENANCE_EVERY_MS = 60 * 1000;
 
@@ -27,7 +28,9 @@ async function processCountersJob() {
   const flushed = await flushCounters();
   const expired = await payments.expireStaleHolds();
   const completed = await bookings.completeFinishedTrips();
-  if (flushed || expired || completed) logger.debug('maintenance', { flushed, expired, completed });
+  const nudged = await ratings.nudgeFinishedTrips();
+  await bookings.refreshNextDepartures();
+  if (flushed || expired || completed || nudged) logger.debug('maintenance', { flushed, expired, completed, nudged });
 }
 
 let timer = null;

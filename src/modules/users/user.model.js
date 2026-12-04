@@ -43,6 +43,13 @@ const userSchema = new mongoose.Schema(
     passwordReset: { codeHash: String, expiresAt: Date, attempts: { type: Number, default: 0 } },
     passwordChangedAt: { type: Date },
     otpExpiry: { type: Date },
+    // Agency business phone check (agency portal): only a hash of the code is kept.
+    agencyPhoneOtp: {
+      type: { phone: String, codeHash: String, expiresAt: Date, attempts: Number, sentAt: Date },
+      select: false,
+    },
+    // The last business phone this account proved it owns (by OTP).
+    agencyVerifiedPhone: { type: String, select: false },
     // FCM device tokens for push (notifications module owns these).
     deviceTokens: [{ token: String, platform: { type: String, enum: ['android', 'ios', 'web'] }, updatedAt: Date }],
   },

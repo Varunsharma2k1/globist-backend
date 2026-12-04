@@ -14,9 +14,24 @@ const agencySchema = new mongoose.Schema(
     isVerified: { type: Boolean, default: false },
     startingPrice: { type: Number, default: 0 },
     imageType: { type: String, default: 'mountain' },
+    // All the landscapes it covers (agency picks several); imageType is the first.
+    imageTypes: [{ type: String }],
+    // The agency account that runs this page (signed up in the app). Pages
+    // with an owner stay hidden from travellers until isVerified is set by us.
     owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    // Business contact details, only shown to the owner and to us (never public).
+    phone: { type: String, default: '', select: false },
+    gstin: { type: String, default: '', select: false },
+    phoneVerified: { type: Boolean, default: false },
+    submittedAt: { type: Date },
   },
   { timestamps: true }
+);
+
+// One agency page per owner account (legacy pages have no owner).
+agencySchema.index(
+  { owner: 1 },
+  { unique: true, partialFilterExpression: { owner: { $type: 'objectId' } }, name: 'owner_unique' }
 );
 
 module.exports = mongoose.model('Agency', agencySchema);

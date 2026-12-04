@@ -5,8 +5,25 @@ const notificationSchema = new mongoose.Schema(
   {
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }, // recipient
     actor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, // who did it (none for system)
-    type: { type: String, enum: ['like', 'comment', 'follow', 'booking'], required: true },
+    type: {
+      type: String,
+      enum: [
+        'like',
+        'comment',
+        'follow',
+        'booking',
+        'milestone',
+        'trending',
+        'new_booking',
+        'booking_cancelled',
+        'rate_trip',
+        'traveller_cancelled',
+        'rating_reply',
+      ],
+      required: true,
+    },
     reel: { type: mongoose.Schema.Types.ObjectId, ref: 'Reel' },
+    booking: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking' }, // rate_trip: which trip to rate
     text: { type: String, maxlength: 200, default: '' }, // comment preview / booking title
     read: { type: Boolean, default: false },
   },
@@ -14,6 +31,7 @@ const notificationSchema = new mongoose.Schema(
 );
 notificationSchema.index({ user: 1, createdAt: -1 });
 notificationSchema.index({ user: 1, read: 1 });
+notificationSchema.index({ reel: 1, type: 1, createdAt: -1 });
 // Old notifications clean themselves up after 90 days.
 notificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 90 * 24 * 3600 });
 

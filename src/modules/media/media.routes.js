@@ -31,6 +31,7 @@ router.post(
   auth,
   rateLimit({ name: 'upload', max: 30 }),
   asyncHandler(async (req, res) => {
+    if (req.user.role === 'agency') throw new HttpError(403, 'Agency accounts can’t post tapes', 'AGENCY_CANT_POST');
     const contentType = req.body?.contentType;
     const ext = ALLOWED[contentType];
     if (!ext) throw new HttpError(400, `contentType must be one of ${Object.keys(ALLOWED).join(', ')}`);
@@ -66,13 +67,41 @@ router.post(
   })
 );
 
+// POST /api/media/trip-photo-upload-url { contentType, size } -> presigned PUT
+// to the PUBLIC media bucket for a photo on one of the agency's trips. The
+// key is tied to this account, and the trip form only accepts URLs under it.
+const TRIP_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+router.post(
+  '/trip-photo-upload-url',
+  auth,
+  rateLimit({ name: 'trip-photo-upload', max: 40 }),
+  asyncHandler(async (req, res) => {
+    if (req.user.role !== 'agency') throw new HttpError(403, 'Only agency accounts can add trip photos');
+    const { contentType } = req.body || {};
+    const size = Number(req.body?.size);
+    const ext = AVATAR_TYPES[contentType];
+    if (!ext) throw new HttpError(400, 'Photo must be JPEG, PNG or WebP');
+    if (!Number.isInteger(size) || size <= 0) throw new HttpError(400, 'size (bytes) is required');
+    if (size > TRIP_PHOTO_MAX_BYTES) throw new HttpError(413, 'Photo is too large (max 8 MB)');
+    const key = `trips/${req.user._id}/${crypto.randomBytes(12).toString('hex')}.${ext}`;
+    const target = await storage.createUploadUrl({
+      key,
+      contentType,
+      bucket: 'media',
+      contentLength: size,
+      cacheControl: 'public, max-age=31536000, immutable',
+    });
+    res.json({ ...target, publicUrl: storage.publicUrl(key) });
+  })
+);
+
 // Dev-only stand-in for the R2 presigned PUT (disabled once R2 is configured).
 router.put(
   '/local-upload/:bucket/*',
   asyncHandler(async (req, res) => {
     if (env.features.storage || env.isProd) throw new HttpError(404, 'Not found');
     const key = decodeURIComponent(req.params[0]);
-    if (!/^(reels|avatars)\/[a-f0-9]{24}\/[a-f0-9]{24}\.\w+$/.test(key)) throw new HttpError(400, 'Bad key');
+    if (!/^(reels|avatars|trips)\/[a-f0-9]{24}\/[a-f0-9]{24}\.\w+$/.test(key)) throw new HttpError(400, 'Bad key');
     if (Number(req.headers['content-length'] || 0) > MAX_BYTES) throw new HttpError(413, 'File too large');
     const file = storage.localPath(req.params.bucket, key);
     await fs.promises.mkdir(path.dirname(file), { recursive: true });

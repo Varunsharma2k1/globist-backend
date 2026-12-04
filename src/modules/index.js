@@ -19,6 +19,7 @@ module.exports = [
   ['/api/search', require('./search/places.routes')],
   ['/api/trips', require('./trips/trips.routes')],
   ['/api/agencies', require('./trips/agencies.routes')],
+  ['/api/agency', require('./agencyPortal/agencyPortal.routes')],
   ['/api/regions', require('./trips/regions.routes')],
   ['/api/bookings', require('./booking/booking.routes')],
   ['/api/payments', require('./payments/payments.routes').router],

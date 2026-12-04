@@ -9,6 +9,10 @@ const reelSchema = new mongoose.Schema(
     tags: [{ type: String }],
     location: { type: String, default: '' },
     isAffiliate: { type: Boolean, default: false },
+    // A promo tape posted by the agency itself, about one of its own trips.
+    // Shown as "From the agency" and never counted as a verified traveller tape.
+    postedByAgency: { type: Boolean, default: false },
+    trip: { type: mongoose.Schema.Types.ObjectId, ref: 'Trip' },
     likes: { type: Number, default: 0 },
     comments: { type: Number, default: 0 },
     shares: { type: Number, default: 0 },

@@ -11,7 +11,12 @@ const bookingSchema = new mongoose.Schema(
     children: { type: Number, default: 0, min: 0 },
     totalAmount: { type: Number, required: true },
     discount: { type: Number, default: 0 },
-    platformFee: { type: Number, default: 500 },
+    taxAmount: { type: Number, default: 0 }, // GST charged on the trip price
+    occupancy: { type: String, enum: ['quad', 'triple', 'double', 'single'] }, // room sharing picked
+    platformFee: { type: Number, default: 0 }, // TripTape's fee (amount)
+    platformFeePercent: { type: Number, default: 0 },
+    // Rupee amounts this booking earns (see booking/rewards.js); rates stay on the server.
+    rewards: { tape: { type: Number, default: 0 }, referral: { type: Number, default: 0 } },
     paymentMethod: { type: String, enum: ['upi', 'card', 'netbanking'], default: 'upi' },
     referralPointsUsed: { type: Number, default: 0 },
     status: { type: String, enum: ['pending', 'confirmed', 'completed', 'cancelled'], default: 'confirmed' },
@@ -24,8 +29,23 @@ const bookingSchema = new mongoose.Schema(
       status: { type: String, enum: ['created', 'paid', 'failed', 'refunded'], default: undefined },
     },
     holdExpiresAt: { type: Date },
+    // Seats taken on the trip's departure batch (given back on cancel).
+    departureStart: { type: Date },
+    seatsReserved: { type: Number, default: 0 },
+    cancelledBy: { type: String, enum: ['traveller', 'agency', 'system'] },
+    // When we asked the traveller to rate the trip (sent once, after it ends).
+    rateNudgedAt: { type: Date },
   },
   { timestamps: true }
 );
+
+// The referral amount is the referrer's, not the booker's: it never leaves the
+// server (it would also give away the rate).
+bookingSchema.set('toJSON', {
+  transform: (_doc, ret) => {
+    if (ret.rewards) delete ret.rewards.referral;
+    return ret;
+  },
+});
 
 module.exports = mongoose.model('Booking', bookingSchema);

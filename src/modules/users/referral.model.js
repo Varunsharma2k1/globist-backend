@@ -6,7 +6,7 @@ const referralSchema = new mongoose.Schema(
     booking: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking', required: true },
     reel: { type: mongoose.Schema.Types.ObjectId, ref: 'Reel' },
     pointsEarned: { type: Number, required: true },
-    percentage: { type: Number, default: 3 },
+    percentage: Number, // rate at the time (internal; never sent to the app)
   },
   { timestamps: true }
 );

@@ -30,6 +30,12 @@ async function like(user, reelId) {
     notifications.record({ user: reel.user, actor: user._id, type: 'like', reel: reel._id });
   }
   const { likes } = await Reel.findById(reel._id).select('likes').lean();
+  if (res.upsertedCount && String(reel.user) !== String(user._id)) {
+    const since = new Date(Date.now() - notifications.TRENDING.windowMs);
+    Like.countDocuments({ reel: reel._id, createdAt: { $gte: since } })
+      .then((recent) => notifications.celebrateLike(reel._id, likes, recent))
+      .catch(() => {});
+  }
   return { liked: true, likes };
 }
 

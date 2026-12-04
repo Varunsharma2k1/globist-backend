@@ -40,21 +40,38 @@ async function registerDevice(userId, { token, platform = 'android' }) {
 
 const unregisterDevice = (userId, token) => User.updateOne({ _id: userId }, { $pull: { deviceTokens: { token } } });
 
+const Reel = require('../reels/reel.model');
+
+// Push copy speaks to the feeling ("someone liked YOUR Manali tape"), never
+// generic nagging like "we miss you". `place` is "" or " from Manali".
 const PUSH_TEXT = {
-  like: (name) => `${name} liked your tape`,
-  comment: (name, text) => `${name} commented: ${text}`,
-  follow: (name) => `${name} started following you`,
-  booking: (_name, text) => `Your trip is booked: ${text}`,
+  like: (name, _text, place) => `${name} liked your tape${place} ❤️`,
+  comment: (name, text) => `${name} on your tape: “${text}”`,
+  follow: (name) => `${name} started following your travels`,
+  booking: (_name, text) => `You're going! ${text} is booked 🎒`,
+  milestone: (_name, text) => text,
+  trending: (_name, text) => text,
+  new_booking: (name, text) => `New booking 🎉 ${name} booked ${text}`,
+  booking_cancelled: (name, text) =>
+    `${name} cancelled your ${text} booking. Any points you used are back in your wallet.`,
+  rate_trip: (_name, text) => `How was ${text}? Tap to rate it ⭐`,
+  traveller_cancelled: (name, text) => `${name} cancelled their ${text} booking. Their seats are free again.`,
+  rating_reply: (name, text) => `${name} replied to your review: “${text}”`,
 };
+
+const placeOf = (location) =>
+  String(location || '')
+    .split(',')[0]
+    .trim();
 
 /**
  * Records an in-app notification and sends a push. Never notifies you about
  * your own actions. Likes/follows are de-duplicated (liking, unliking and
  * liking again doesn't spam the owner).
  */
-async function record({ user, actor, type, reel, text = '' }) {
+async function record({ user, actor, type, reel, booking, text = '' }) {
   if (!user || (actor && String(actor) === String(user))) return;
-  const doc = { user, actor, type, reel, text: String(text).slice(0, 200) };
+  const doc = { user, actor, type, reel, booking, text: String(text).slice(0, 200) };
   if (type === 'like' || type === 'follow') {
     const res = await Notification.updateOne(
       { user, actor, type, ...(reel ? { reel } : {}) },
@@ -66,11 +83,54 @@ async function record({ user, actor, type, reel, text = '' }) {
     await Notification.create(doc);
   }
   const who = actor ? (await User.findById(actor).select('name').lean())?.name || 'Someone' : 'TripTape';
+  const where = reel ? placeOf((await Reel.findById(reel).select('location').lean())?.location) : '';
   notify(user, {
     title: 'TripTape',
-    body: PUSH_TEXT[type](who, text),
-    data: { type, reel: reel ? String(reel) : '' },
+    body: PUSH_TEXT[type](who, text, where ? ` from ${where}` : ''),
+    data: { type, reel: reel ? String(reel) : '', booking: booking ? String(booking) : '' },
   }).catch(() => {});
+}
+
+// Like counts worth celebrating. Spaced so they arrive at unpredictable
+// moments rather than on a fixed schedule.
+const MILESTONES = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+const TRENDING = { windowMs: 60 * 60 * 1000, minLikes: 3, cooldownMs: 24 * 60 * 60 * 1000 };
+
+/**
+ * Surprise moments for the tape's owner, checked after each new like:
+ * a like milestone ("your Manali tape hit 25 likes") or a burst of likes in
+ * the last hour ("taking off 🔥", at most once a day per tape). Both are
+ * true facts about their tape, never invented.
+ */
+async function celebrateLike(reelId, likes, recentLikes) {
+  const reel = await Reel.findById(reelId).select('user location').lean();
+  if (!reel) return;
+  const where = placeOf(reel.location);
+  const tape = where ? `Your ${where} tape` : 'Your tape';
+
+  if (MILESTONES.includes(likes)) {
+    const text = likes === 1 ? `${tape} just got its first like 🎉` : `${tape} hit ${likes} likes 🎉`;
+    const res = await Notification.updateOne(
+      { user: reel.user, type: 'milestone', reel: reel._id, text },
+      { $setOnInsert: { user: reel.user, type: 'milestone', reel: reel._id, text } },
+      { upsert: true }
+    );
+    if (res.upsertedCount)
+      notify(reel.user, { title: 'TripTape', body: text, data: { type: 'milestone', reel: String(reel._id) } }).catch(
+        () => {}
+      );
+    return; // one celebration per like is plenty
+  }
+
+  if (recentLikes >= TRENDING.minLikes) {
+    const since = new Date(Date.now() - TRENDING.cooldownMs);
+    if (await Notification.exists({ reel: reel._id, type: 'trending', createdAt: { $gte: since } })) return;
+    const text = `${tape} is taking off 🔥 ${recentLikes} likes in the last hour`;
+    await Notification.create({ user: reel.user, type: 'trending', reel: reel._id, text });
+    notify(reel.user, { title: 'TripTape', body: text, data: { type: 'trending', reel: String(reel._id) } }).catch(
+      () => {}
+    );
+  }
 }
 
 /** Fire-and-forget wrapper so a notification problem never breaks the action. */
@@ -84,6 +144,14 @@ async function list(userId, { limit = 50 } = {}) {
     .limit(Math.min(Number(limit) || 50, 100))
     .populate('actor', 'name avatar')
     .populate('reel', 'thumbnailUrl location')
+    .populate({
+      path: 'booking',
+      select: 'trip agency',
+      populate: [
+        { path: 'trip', select: 'name' },
+        { path: 'agency', select: 'name' },
+      ],
+    })
     .lean();
 }
 
@@ -96,6 +164,9 @@ module.exports = {
   registerDevice,
   unregisterDevice,
   record: recordSafe,
+  recordNow: record, // awaited version, for jobs that track what they sent
+  celebrateLike: (...a) => celebrateLike(...a).catch(() => {}),
+  TRENDING,
   list,
   unreadCount,
   markAllRead,

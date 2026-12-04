@@ -20,6 +20,14 @@ const { remember } = require('../../infra/redis');
  * @returns {Promise<{agency?: ObjectId, booking?: ObjectId, isAffiliate: boolean}>}
  */
 async function resolveAffiliation(user, bookingId) {
+  // Tapes come from travellers who went on the trip; agencies don't post their own.
+  if (user.role === 'agency') {
+    throw new HttpError(
+      403,
+      'Agency accounts can’t post tapes. Travellers who go with you post them.',
+      'AGENCY_CANT_POST'
+    );
+  }
   if (!bookingId) return { isAffiliate: false }; // plain post: no agency, whatever the client sent
   if (typeof bookingId !== 'string' || !mongoose.isValidObjectId(bookingId)) {
     throw new HttpError(400, 'Invalid booking');
@@ -49,6 +57,7 @@ async function resolveAffiliation(user, bookingId) {
 function agencyReels(agencyId, { limit = 30 } = {}) {
   return Reel.find({
     agency: agencyId,
+    postedByAgency: { $ne: true }, // traveller tapes only — the agency's own promos are separate
     status: { $in: ['ready', null] },
     mediaUrl: { $nin: [null, ''] },
   })
@@ -107,4 +116,10 @@ function userReels(userId, { limit = 60 } = {}) {
     .lean();
 }
 
-module.exports = { userReels, resolveAffiliation, agencyReels, tapeStats, countByLocation };
+module.exports = {
+  userReels,
+  resolveAffiliation,
+  agencyReels,
+  tapeStats,
+  countByLocation,
+};

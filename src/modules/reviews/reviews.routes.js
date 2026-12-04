@@ -2,37 +2,68 @@ const express = require('express');
 const { auth } = require('../../shared/middleware/auth');
 const rateLimit = require('../../shared/middleware/rateLimit');
 const { asyncHandler } = require('../../shared/http');
-const reviews = require('./reviews.service');
+const ratings = require('./ratings.service');
 
 const router = express.Router();
-// Anti-spam: per user, a handful of reviews per minute.
-const limitPost = rateLimit({ name: 'review-post', max: 5 });
 
-// GET /api/reviews/agency/:agencyId?before=<iso>&limit=20 -> { reviews, total, hasMore }
+// Reviews on an agency's page come only from travellers who finished a trip
+// with it (the star ratings below); there is no open comment box.
+
+// ---- Star ratings for finished trips ----
+const limitRate = rateLimit({ name: 'rating-post', max: 10 });
+
+// GET /api/reviews/agency/:agencyId/ratings -> { average, count, breakdown, ratings, hasMore }
 router.get(
-  '/agency/:agencyId',
+  '/agency/:agencyId/ratings',
   asyncHandler(async (req, res) => {
-    res.json(await reviews.listForAgency(req.params.agencyId, req.query));
+    res.json(await ratings.forAgency(req.params.agencyId, req.query));
   })
 );
 
-// POST /api/reviews/agency/:agencyId { text } -> review
-router.post(
-  '/agency/:agencyId',
+// GET /api/reviews/mine -> { [bookingId]: { stars, text } }
+router.get(
+  '/mine',
   auth,
-  limitPost,
   asyncHandler(async (req, res) => {
-    res.status(201).json(await reviews.create(req.user, req.params.agencyId, req.body?.text));
+    res.json(await ratings.mine(req.user));
   })
 );
 
-// DELETE /api/reviews/:id — your own review
-router.delete(
-  '/:id',
+// GET /api/reviews/pending -> finished trips not rated yet
+router.get(
+  '/pending',
   auth,
   asyncHandler(async (req, res) => {
-    await reviews.remove(req.user, req.params.id);
-    res.json({ message: 'Deleted' });
+    res.json(await ratings.pending(req.user));
+  })
+);
+
+// GET /api/reviews/required -> [{ bookingId, tripName, agencyName }]: tapes posted, trip not rated yet
+router.get(
+  '/required',
+  auth,
+  asyncHandler(async (req, res) => {
+    res.json(await ratings.required(req.user));
+  })
+);
+
+// PUT /api/reviews/booking/:bookingId { stars, text } -> { rating, agency }  (create or edit)
+router.put(
+  '/booking/:bookingId',
+  auth,
+  limitRate,
+  asyncHandler(async (req, res) => {
+    res.json(await ratings.rateBooking(req.user, req.params.bookingId, req.body));
+  })
+);
+
+// PUT /api/reviews/ratings/:id/reply { text } -> { reply }  (agency owner; empty text removes it)
+router.put(
+  '/ratings/:id/reply',
+  auth,
+  rateLimit({ name: 'rating-reply', max: 20 }),
+  asyncHandler(async (req, res) => {
+    res.json(await ratings.reply(req.user, req.params.id, req.body));
   })
 );
 

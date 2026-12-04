@@ -1,0 +1,219 @@
+/**
+ * Agency portal: everything an agency account does to run its business on
+ * TripTape — its page, its trips, who booked, its tapes.
+ *
+ * The agency is always found from the signed-in account (Agency.owner),
+ * never from an id in the request, so one agency can never read or change
+ * another's data.
+ */
+const mongoose = require('mongoose');
+const { HttpError } = require('../../shared/http');
+const Agency = require('../trips/agency.model');
+const Trip = require('../trips/trip.model');
+const catalog = require('../trips/catalogCache');
+const Booking = require('../booking/booking.model');
+const Reel = require('../reels/reel.model');
+const User = require('../users/user.model');
+const notifications = require('../notifications/notifications.service');
+const seatBank = require('../booking/seats');
+const { undoRewards } = require('../booking/booking.service');
+
+const PRIVATE_FIELDS = '+phone +gstin';
+
+const myAgency = (user) => Agency.findOne({ owner: user._id }).select(PRIVATE_FIELDS);
+
+async function requireMyAgency(user) {
+  const agency = await myAgency(user);
+  if (!agency) throw new HttpError(404, 'Set up your agency profile first', 'AGENCY_PROFILE_MISSING');
+  return agency;
+}
+
+/** Lowest live price, shown as "from ₹…" on the agency's tapes and page. */
+async function refreshStartingPrice(agencyId) {
+  const cheapest = await Trip.findOne({ agency: agencyId, status: 'live' })
+    .sort({ pricePerPerson: 1 })
+    .select('pricePerPerson')
+    .lean();
+  await Agency.updateOne({ _id: agencyId }, { startingPrice: cheapest?.pricePerPerson || 0 });
+}
+
+/** Create the agency page on first save, update it afterwards. */
+async function saveProfile(user, fields) {
+  let agency = await myAgency(user);
+  if (!agency) {
+    agency = new Agency({ ...fields, owner: user._id, isVerified: false, submittedAt: new Date() });
+  } else {
+    agency.set(fields);
+  }
+  await agency.save();
+  await catalog.clear();
+  return agency;
+}
+
+const ACTIVE = ['pending', 'confirmed'];
+
+async function dashboard(user) {
+  const agency = await myAgency(user);
+  if (!agency) return { agency: null, stats: null };
+  const now = new Date();
+  const [trips, upcoming, earned, verifiedTapes] = await Promise.all([
+    Trip.aggregate([{ $match: { agency: agency._id } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
+    Booking.aggregate([
+      { $match: { agency: agency._id, status: { $in: ACTIVE }, checkIn: { $gte: now } } },
+      { $group: { _id: null, bookings: { $sum: 1 }, travellers: { $sum: { $add: ['$adults', '$children'] } } } },
+    ]),
+    Booking.aggregate([
+      { $match: { agency: agency._id, status: { $in: ['confirmed', 'completed'] } } },
+      { $group: { _id: null, total: { $sum: '$totalAmount' }, bookings: { $sum: 1 } } },
+    ]),
+    Reel.countDocuments({ agency: agency._id, postedByAgency: { $ne: true } }),
+  ]);
+  const byStatus = Object.fromEntries(trips.map((t) => [t._id || 'live', t.n]));
+  return {
+    agency,
+    stats: {
+      liveTrips: byStatus.live || 0,
+      draftTrips: (byStatus.draft || 0) + (byStatus.paused || 0),
+      upcomingBookings: upcoming[0]?.bookings || 0,
+      upcomingTravellers: upcoming[0]?.travellers || 0,
+      totalBookings: earned[0]?.bookings || 0,
+      totalRevenue: earned[0]?.total || 0,
+      verifiedTapes,
+      rating: agency.rating,
+      reviewCount: agency.reviewCount,
+    },
+  };
+}
+
+/** Seats taken on upcoming departures, per trip. */
+async function bookedSeats(agencyId) {
+  const rows = await Booking.aggregate([
+    { $match: { agency: agencyId, status: { $in: ACTIVE }, checkIn: { $gte: new Date() } } },
+    { $group: { _id: '$trip', seats: { $sum: { $add: ['$adults', '$children'] } }, bookings: { $sum: 1 } } },
+  ]);
+  return new Map(rows.map((r) => [String(r._id), r]));
+}
+
+async function listTrips(user) {
+  const agency = await requireMyAgency(user);
+  const [trips, seats] = await Promise.all([
+    Trip.find({ agency: agency._id }).populate('region', 'name').sort({ updatedAt: -1 }).lean(),
+    bookedSeats(agency._id),
+  ]);
+  return trips.map((t) => ({
+    ...t,
+    status: t.status || 'live',
+    upcomingSeats: seats.get(String(t._id))?.seats || 0,
+    upcomingBookings: seats.get(String(t._id))?.bookings || 0,
+  }));
+}
+
+async function getTrip(user, tripId) {
+  if (!mongoose.isValidObjectId(tripId)) throw new HttpError(404, 'Trip not found');
+  const agency = await requireMyAgency(user);
+  const trip = await Trip.findOne({ _id: tripId, agency: agency._id }).populate('region', 'name');
+  if (!trip) throw new HttpError(404, 'Trip not found');
+  return { agency, trip };
+}
+
+function assertCanGoLive(agency, status) {
+  if (status === 'live' && !agency.isVerified) {
+    throw new HttpError(
+      403,
+      'You can publish trips once your agency is verified. Save it as a draft for now.',
+      'AGENCY_NOT_VERIFIED'
+    );
+  }
+}
+
+async function createTrip(user, fields, status = 'draft') {
+  const agency = await requireMyAgency(user);
+  assertCanGoLive(agency, status);
+  const count = await Trip.countDocuments({ agency: agency._id });
+  if (count >= 100) throw new HttpError(409, 'You’ve reached the limit of 100 trips', 'TRIP_LIMIT');
+  const trip = await Trip.create({ ...fields, agency: agency._id, status });
+  await refreshStartingPrice(agency._id);
+  await catalog.clear();
+  return trip;
+}
+
+async function updateTrip(user, tripId, fields, status) {
+  const { agency, trip } = await getTrip(user, tripId);
+  if (status) {
+    assertCanGoLive(agency, status);
+    trip.status = status;
+  }
+  trip.set(fields);
+  await trip.save();
+  await refreshStartingPrice(agency._id);
+  await catalog.clear();
+  return trip;
+}
+
+const BOOKING_SCOPES = {
+  upcoming: () => ({ status: { $in: ACTIVE }, checkIn: { $gte: new Date() } }),
+  past: () => ({ $or: [{ status: 'completed' }, { checkIn: { $lt: new Date() }, status: { $ne: 'cancelled' } }] }),
+  cancelled: () => ({ status: 'cancelled' }),
+  all: () => ({}),
+};
+
+async function listBookings(user, { scope = 'upcoming', tripId } = {}) {
+  const agency = await requireMyAgency(user);
+  const filter = { agency: agency._id, ...(BOOKING_SCOPES[scope] || BOOKING_SCOPES.upcoming)() };
+  if (tripId) {
+    if (!mongoose.isValidObjectId(tripId)) return [];
+    filter.trip = tripId;
+  }
+  // Traveller name and photo only: no email or phone until there's a reason to share them.
+  return Booking.find(filter)
+    .select('user trip checkIn checkOut adults children totalAmount status createdAt paymentMethod')
+    .populate('user', 'name avatar username')
+    .populate('trip', 'name duration')
+    .sort(scope === 'upcoming' ? { checkIn: 1 } : { checkIn: -1 })
+    .limit(200)
+    .lean();
+}
+
+/**
+ * The agency calls off an upcoming booking (e.g. the departure is cancelled).
+ * Points the traveller spent go back to them and they're told in-app.
+ * Money refunds go through payments/support, not here.
+ */
+async function cancelBooking(user, bookingId) {
+  if (!mongoose.isValidObjectId(bookingId)) throw new HttpError(404, 'Booking not found');
+  const agency = await requireMyAgency(user);
+  const booking = await Booking.findOne({ _id: bookingId, agency: agency._id }).populate('trip', 'name');
+  if (!booking) throw new HttpError(404, 'Booking not found');
+  if (booking.status === 'cancelled') throw new HttpError(400, 'Booking already cancelled');
+  if (booking.status === 'completed' || booking.checkIn.getTime() <= Date.now()) {
+    throw new HttpError(409, 'This trip has already started, so it can’t be cancelled.', 'TRIP_STARTED');
+  }
+  const wasConfirmed = booking.status === 'confirmed';
+  booking.status = 'cancelled';
+  booking.cancelledBy = 'agency';
+  await booking.save();
+  await seatBank.release(booking);
+  await undoRewards(booking, { wasConfirmed });
+  if (booking.referralPointsUsed > 0) {
+    await User.updateOne({ _id: booking.user }, { $inc: { referralPoints: booking.referralPointsUsed } });
+  }
+  notifications.record({
+    user: booking.user,
+    actor: user._id,
+    type: 'booking_cancelled',
+    text: booking.trip?.name || 'your trip',
+  });
+  return booking;
+}
+
+module.exports = {
+  myAgency,
+  saveProfile,
+  dashboard,
+  listTrips,
+  getTrip,
+  createTrip,
+  updateTrip,
+  listBookings,
+  cancelBooking,
+};
