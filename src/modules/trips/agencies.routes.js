@@ -1,4 +1,5 @@
 const express = require('express');
+const { PUBLIC_TRIP, PUBLIC_AGENCY, isPublicAgency, ownsAgency } = require('./trips.service');
 const router = express.Router();
 const Agency = require('./agency.model');
 const Trip = require('./trip.model');
@@ -8,15 +9,18 @@ const { optionalAuth } = require('../../shared/middleware/auth');
 router.get('/', optionalAuth, async (req, res, next) => {
   try {
     const { region, category, sort, search, limit } = req.query;
-    const filter = {};
+    const filter = { ...PUBLIC_AGENCY };
 
     if (region) filter.region = region;
     if (category) filter.categories = { $in: [category] };
     if (search) {
+      const q = String(search)
+        .slice(0, 60)
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
-        { location: { $regex: search, $options: 'i' } },
+        { name: { $regex: q, $options: 'i' } },
+        { description: { $regex: q, $options: 'i' } },
+        { location: { $regex: q, $options: 'i' } },
       ];
     }
 
@@ -39,7 +43,10 @@ router.get('/', optionalAuth, async (req, res, next) => {
 // GET /api/agencies/featured — Get featured/top-rated agencies
 router.get('/featured', async (req, res, next) => {
   try {
-    const agencies = await Agency.find({ isVerified: true }).populate('region', 'name').sort({ rating: -1 }).limit(6);
+    const agencies = await Agency.find({ ...PUBLIC_AGENCY, isVerified: true })
+      .populate('region', 'name')
+      .sort({ rating: -1 })
+      .limit(6);
     res.json(agencies);
   } catch (error) {
     next(error);
@@ -50,11 +57,13 @@ router.get('/featured', async (req, res, next) => {
 router.get('/:id', optionalAuth, async (req, res, next) => {
   try {
     const agency = await Agency.findById(req.params.id).populate('region', 'name');
-    if (!agency) {
+    const mine = ownsAgency(req.user, agency);
+    if (!agency || (!mine && !isPublicAgency(agency))) {
       return res.status(404).json({ message: 'Agency not found' });
     }
 
-    const trips = await Trip.find({ agency: agency._id }).populate('region', 'name');
+    // The owner previews every trip (drafts too); travellers see live ones.
+    const trips = await Trip.find({ agency: agency._id, ...(mine ? {} : PUBLIC_TRIP) }).populate('region', 'name');
 
     res.json({ agency, trips });
   } catch (error) {

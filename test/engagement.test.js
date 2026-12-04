@@ -109,3 +109,30 @@ test('notifications list, unread count and mark read; nothing for your own actio
   assert.equal((await call('GET', '/notifications/unread-count', null, me.token)).data.count, 0);
   assert.equal((await call('GET', '/notifications')).status, 401);
 });
+
+test('surprise moments: first-like milestone, then trending after a burst (once)', async () => {
+  const owner = await newUser();
+  const fans = [await newUser(), await newUser(), await newUser(), await newUser()];
+  const reel = await Reel.create({
+    user: owner.user._id,
+    caption: 'x',
+    location: 'Manali, Himachal Pradesh',
+    mediaUrl: 'https://x/m.mp4',
+  });
+  const id = String(reel._id);
+
+  for (const f of fans) {
+    await call('PUT', `/reels/${id}/like`, null, f.token);
+    await sleep(80); // notifications are fire-and-forget
+  }
+  await sleep(300);
+  const notes = await Notification.find({ user: owner.user._id }).lean();
+  const milestone = notes.filter((x) => x.type === 'milestone');
+  const trending = notes.filter((x) => x.type === 'trending');
+  assert.deepEqual(
+    milestone.map((x) => x.text),
+    ['Your Manali tape just got its first like 🎉']
+  );
+  assert.equal(trending.length, 1, 'trending fires once, not on every like');
+  assert.match(trending[0].text, /^Your Manali tape is taking off 🔥 \d likes in the last hour$/);
+});

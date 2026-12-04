@@ -1,4 +1,5 @@
 const express = require('express');
+const { PUBLIC_TRIP, PUBLIC_AGENCY } = require('../trips/trips.service');
 const router = express.Router();
 const Region = require('../trips/region.model');
 const Agency = require('../trips/agency.model');
@@ -15,7 +16,10 @@ router.get('/home-feed', async (req, res, next) => {
         .populate('agency', 'name location startingPrice rating imageType')
         .sort({ likes: -1 })
         .limit(6),
-      Agency.find({ isVerified: true }).populate('region', 'name').sort({ rating: -1 }).limit(6),
+      Agency.find({ ...PUBLIC_AGENCY, isVerified: true })
+        .populate('region', 'name')
+        .sort({ rating: -1 })
+        .limit(6),
       // Static trending topics (could be a collection in production)
       Promise.resolve([
         { name: 'Local Hidden Gems', icon: '📍', count: '2.1M active explorers', bgColor: '#E6F1FB' },
@@ -44,15 +48,23 @@ router.get('/search', async (req, res, next) => {
       return res.json({ regions: [], agencies: [], trips: [] });
     }
 
-    const searchRegex = { $regex: q, $options: 'i' };
+    // Escaped and capped: raw user text in a regex can be made to run very slowly.
+    const safe = String(q)
+      .slice(0, 60)
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const searchRegex = { $regex: safe, $options: 'i' };
     const filter = category ? { categories: { $in: [category] } } : {};
 
     const [regions, agencies, trips] = await Promise.all([
       Region.find({ name: searchRegex }).limit(5),
-      Agency.find({ ...filter, $or: [{ name: searchRegex }, { description: searchRegex }, { location: searchRegex }] })
+      Agency.find({
+        ...filter,
+        ...PUBLIC_AGENCY,
+        $or: [{ name: searchRegex }, { description: searchRegex }, { location: searchRegex }],
+      })
         .populate('region', 'name')
         .limit(10),
-      Trip.find({ $or: [{ name: searchRegex }, { description: searchRegex }] })
+      Trip.find({ ...PUBLIC_TRIP, $or: [{ name: searchRegex }, { description: searchRegex }] })
         .populate('agency', 'name location')
         .populate('region', 'name')
         .limit(10),

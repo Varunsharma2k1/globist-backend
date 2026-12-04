@@ -23,8 +23,6 @@ services:
         generateValue: true # Render creates a strong random secret
       - key: MONGO_URI
         sync: false
-      - key: PUBLIC_BASE_URL
-        sync: false
       - key: CLIENT_ORIGIN
         sync: false
       - key: GOOGLE_OAUTH_CLIENT_IDS

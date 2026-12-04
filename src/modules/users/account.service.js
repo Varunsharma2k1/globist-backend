@@ -7,9 +7,10 @@ const logger = require('../../infra/logger');
 const User = require('./user.model');
 const Follow = require('./follow.model');
 const Reel = require('../reels/reel.model');
-const Review = require('../reviews/review.model');
+const Review = require('../reviews/review.model'); // old agency comments (removed feature), cleaned up on delete
 const sessions = require('../auth/session.service');
 const communities = require('../communities/communities.service');
+const ratings = require('../reviews/ratings.service');
 
 async function deleteAccount(userId) {
   // Sign out everywhere first, so no device keeps a working session.
@@ -20,6 +21,7 @@ async function deleteAccount(userId) {
     Review.deleteMany({ user: userId }),
   ]);
   await communities.removeUserData(userId);
+  await ratings.removeUserRatings(userId);
   await User.deleteOne({ _id: userId });
   logger.info('account deleted', {
     userId: String(userId),

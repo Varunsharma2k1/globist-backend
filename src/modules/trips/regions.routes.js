@@ -1,14 +1,15 @@
 const express = require('express');
+const { PUBLIC_TRIP, PUBLIC_AGENCY } = require('./trips.service');
 const router = express.Router();
 const Region = require('./region.model');
 const Agency = require('./agency.model');
 const Trip = require('./trip.model');
+const catalog = require('./catalogCache');
 
 // GET /api/regions — List all regions
 router.get('/', async (req, res, next) => {
   try {
-    const regions = await Region.find().sort({ spotCount: -1 });
-    res.json(regions);
+    res.json(await catalog.cached('regions', () => Region.find().sort({ spotCount: -1 })));
   } catch (error) {
     next(error);
   }
@@ -22,12 +23,14 @@ const FEATURED_REGION_ALLOWLIST = ['himachal', 'uttarakhand'];
 
 router.get('/featured', async (req, res, next) => {
   try {
-    const regions = await Region.find({ isFeatured: true }).sort({ spotCount: -1 });
-    const filtered = regions.filter((r) => {
-      const haystack = `${r.name || ''}`.toLowerCase();
-      return FEATURED_REGION_ALLOWLIST.some((slug) => haystack.includes(slug));
+    const featured = await catalog.cached('featured', async () => {
+      const regions = await Region.find({ isFeatured: true }).sort({ spotCount: -1 });
+      return regions.filter((r) => {
+        const haystack = `${r.name || ''}`.toLowerCase();
+        return FEATURED_REGION_ALLOWLIST.some((slug) => haystack.includes(slug));
+      });
     });
-    res.json(filtered);
+    res.json(featured);
   } catch (error) {
     next(error);
   }
@@ -42,7 +45,7 @@ router.get('/:id', async (req, res, next) => {
     }
 
     const { category } = req.query;
-    const agencyFilter = { region: region._id };
+    const agencyFilter = { region: region._id, ...PUBLIC_AGENCY };
 
     // Map frontend category names to DB category values
     if (category && category !== 'All') {
@@ -58,7 +61,7 @@ router.get('/:id', async (req, res, next) => {
 
     const agencies = await Agency.find(agencyFilter).sort({ rating: -1 });
 
-    const trips = await Trip.find({ region: region._id })
+    const trips = await Trip.find({ region: region._id, ...PUBLIC_TRIP })
       .populate('agency', 'name location rating reviewCount isVerified categories imageType')
       .sort({ isFeatured: -1, activeUsers: -1 });
 

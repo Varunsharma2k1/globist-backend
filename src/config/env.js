@@ -41,7 +41,17 @@ const env = {
   isProd,
   port: num('PORT', 5001),
   corsOrigins: list('CLIENT_ORIGIN', ['http://localhost:5173', 'http://localhost:3000']),
-  publicBaseUrl: str('PUBLIC_BASE_URL', `http://localhost:${num('PORT', 5001)}`),
+
+  // TripTape's fee on each booking, as a % of the trip price. 0 while we launch
+  // (no commission); raise it later with PLATFORM_FEE_PERCENT, no code change.
+  pricing: { platformFeePercent: Math.min(Math.max(num('PLATFORM_FEE_PERCENT', 0), 0), 30) },
+  // Traveller rewards (% of the trip price). Server-only: the app only ever
+  // sees the rupee amount on each booking, never these rates.
+  rewards: {
+    tapePercent: Math.min(Math.max(num('TAPE_REWARD_PERCENT', 2), 0), 10),
+    tapeCap: Math.max(num('TAPE_REWARD_CAP', 500), 0),
+    referralPercent: Math.min(Math.max(num('REFERRAL_REWARD_PERCENT', 0.5), 0), 10),
+  },
 
   auth: {
     jwtSecret: str('JWT_SECRET', 'triptape-dev-secret'),
@@ -109,7 +119,8 @@ const env = {
     max: num('RATE_LIMIT_MAX', 300),
     authMax: num('RATE_LIMIT_AUTH_MAX', 20),
   },
-  seedOnEmpty: bool('SEED_ON_EMPTY', true),
+  // Demo data (fake agencies/trips + demo logins). Never in production.
+  seedOnEmpty: !isProd && bool('SEED_ON_EMPTY', true),
   // Demo tools for showcasing the app (e.g. "Mark trip as completed").
   // Always off in production, whatever the setting says.
   demoTools: !isProd && bool('DEMO_TOOLS', true),

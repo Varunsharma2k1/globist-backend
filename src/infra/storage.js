@@ -35,8 +35,10 @@ const bucketName = (kind) => (kind === 'raw' ? env.storage.rawBucket : env.stora
 async function createUploadUrl({ key, contentType, bucket = 'raw', contentLength, cacheControl }) {
   const client = getS3();
   if (!client) {
+    // A path, not a full URL: the app adds the address it already uses to
+    // reach this server, so nothing here depends on this machine's IP.
     return {
-      uploadUrl: `${env.publicBaseUrl}/api/media/local-upload/${bucket}/${encodeURIComponent(key)}`,
+      uploadUrl: `/api/media/local-upload/${bucket}/${encodeURIComponent(key)}`,
       method: 'PUT',
       headers: { 'Content-Type': contentType },
       key,

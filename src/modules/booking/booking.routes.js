@@ -11,13 +11,19 @@ const mongoose = require('mongoose');
 const env = require('../../config/env');
 const payments = require('../payments/payments.service');
 const notifications = require('../notifications/notifications.service');
+const { isPublicTrip, isPublicAgency } = require('../trips/trips.service');
+const { quote } = require('./pricing');
+const { tapeReward, referralReward } = require('./rewards');
+const seats = require('./seats');
+const { undoRewards } = require('./booking.service');
 
 const HOLD_SEC = 600; // HLD: seat hold SET NX EX 600
 
 // POST /api/bookings — Create a booking
 router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), async (req, res, next) => {
   try {
-    const { tripId, checkIn, adults, children, paymentMethod, referralPointsUsed, referredBy, pay } = req.body;
+    const { tripId, checkIn, adults, children, paymentMethod, referralPointsUsed, referredBy, pay, occupancy } =
+      req.body;
     // pay: true -> HLD flow (pending + Razorpay order, confirmed by webhook).
     // Without it the legacy instant-confirm flow runs, so today's app keeps working.
     const payFlow = pay === true;
@@ -29,6 +35,12 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
     if (!trip || !trip.agency) {
       return res.status(404).json({ message: 'Trip not found' });
     }
+    if (!isPublicTrip(trip) || !isPublicAgency(trip.agency)) {
+      return res.status(409).json({ code: 'TRIP_NOT_BOOKABLE', message: 'This trip isn’t taking bookings right now' });
+    }
+    if (trip.agency.owner && String(trip.agency.owner) === String(req.user._id)) {
+      return res.status(400).json({ message: 'You can’t book your own trip' });
+    }
 
     // Dates: the departure must be a real date; the return is computed from
     // the trip's length (the client's value is ignored).
@@ -36,8 +48,18 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
     if (Number.isNaN(start.getTime())) {
       return res.status(400).json({ message: 'Pick a valid departure date' });
     }
-    const end = new Date(start);
+    let end = new Date(start);
     end.setDate(end.getDate() + Math.max(1, Number(trip.duration) || 1));
+    // Trips with set departure batches can only be booked on one of them.
+    if (trip.departures?.length) {
+      const day = start.toISOString().slice(0, 10);
+      const batch = trip.departures.find((b) => b.start.toISOString().slice(0, 10) === day);
+      if (!batch) return res.status(400).json({ message: 'Pick one of the trip’s departure dates' });
+      if (batch.status === 'sold_out' || batch.seatsLeft === 0) {
+        return res.status(409).json({ code: 'SOLD_OUT', message: 'This departure is sold out. Pick another date.' });
+      }
+      end = batch.end;
+    }
 
     // A referral counts only if it names a real, different user.
     const referrer =
@@ -47,13 +69,13 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
 
     const numAdults = Math.min(Math.max(parseInt(adults, 10) || 1, 1), 20);
     const numChildren = Math.min(Math.max(parseInt(children, 10) || 0, 0), 20);
-    const baseAmount = trip.pricePerPerson * numAdults;
-    const platformFee = 500;
-    const discount = 1200; // First booking discount (prototype)
-    // Clamp to [0, balance]: a negative value would otherwise ADD points.
-    const requestedPoints = Math.max(0, parseInt(referralPointsUsed, 10) || 0);
-    const pointsDiscount = Math.min(requestedPoints, Math.max(0, req.user.referralPoints || 0));
-    const totalAmount = baseAmount + platformFee - discount - pointsDiscount;
+    const price = quote(trip, {
+      occupancy,
+      adults: numAdults,
+      pointsAvailable: req.user.referralPoints || 0,
+      pointsRequested: parseInt(referralPointsUsed, 10) || 0,
+    });
+    const pointsDiscount = price.pointsDiscount;
 
     const booking = new Booking({
       user: req.user._id,
@@ -63,15 +85,22 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
       checkOut: end,
       adults: numAdults,
       children: numChildren,
-      totalAmount: Math.max(totalAmount, 0),
-      discount: discount + pointsDiscount,
-      platformFee,
+      totalAmount: price.totalAmount,
+      occupancy: price.occupancy,
+      taxAmount: price.taxAmount,
+      discount: pointsDiscount,
+      platformFee: price.platformFee,
+      platformFeePercent: price.platformFeePercent,
       paymentMethod: paymentMethod || 'upi',
       referralPointsUsed: pointsDiscount,
       // Becomes 'completed' automatically the day the trip ends (maintenance job).
       status: payFlow ? 'pending' : 'confirmed',
       holdExpiresAt: payFlow ? new Date(Date.now() + HOLD_SEC * 1000) : undefined,
       referredBy: referrer ? referrer._id : undefined,
+      rewards: {
+        tape: tapeReward(price.baseAmount),
+        referral: referrer ? referralReward(price.baseAmount) : 0,
+      },
     });
 
     if (payFlow) {
@@ -82,7 +111,14 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
           .json({ message: 'You already have a hold on this departure. Finish or cancel that payment first.' });
     }
 
-    await booking.save();
+    // Take the seats (fails with 409 if the batch can't fit everyone).
+    Object.assign(booking, await seats.reserve(trip, start, numAdults));
+    try {
+      await booking.save();
+    } catch (err) {
+      await seats.release(booking);
+      throw err;
+    }
 
     if (payFlow) {
       const order = await payments.createOrderForBooking(booking);
@@ -105,12 +141,12 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
 
     // If referred by someone, create referral record and award points
     if (referrer) {
-      const pointsEarned = Math.floor(trip.pricePerPerson * numAdults * 0.03);
+      const pointsEarned = booking.rewards.referral;
       const referral = new Referral({
         creator: referrer._id,
         booking: booking._id,
         pointsEarned,
-        percentage: 3,
+        percentage: env.rewards.referralPercent,
       });
       await referral.save();
 
@@ -119,7 +155,16 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
       });
     }
 
-    notifications.record({ user: req.user._id, type: 'booking', text: trip.title || 'your trip' });
+    notifications.record({ user: req.user._id, type: 'booking', text: trip.name || trip.title || 'your trip' });
+    // Tell the agency owner (agency dashboard / inbox).
+    if (trip.agency.owner) {
+      notifications.record({
+        user: trip.agency.owner,
+        actor: req.user._id,
+        type: 'new_booking',
+        text: trip.name || 'a trip',
+      });
+    }
 
     const populatedBooking = await Booking.findById(booking._id)
       .populate({ path: 'trip', populate: { path: 'region', select: 'name' } })
@@ -208,13 +253,28 @@ router.patch('/:id/cancel', auth, async (req, res, next) => {
       });
     }
 
+    const wasConfirmed = booking.status === 'confirmed';
     booking.status = 'cancelled';
+    booking.cancelledBy = 'traveller';
     await booking.save();
+    await seats.release(booking);
+    await undoRewards(booking, { wasConfirmed });
 
     // Refund referral points if used
     if (booking.referralPointsUsed > 0) {
       await User.findByIdAndUpdate(req.user._id, {
         $inc: { referralPoints: booking.referralPointsUsed },
+      });
+    }
+
+    // Tell the agency: those seats are free again.
+    const trip = await Trip.findById(booking.trip).select('name agency').populate('agency', 'owner').lean();
+    if (trip?.agency?.owner) {
+      notifications.record({
+        user: trip.agency.owner,
+        actor: req.user._id,
+        type: 'traveller_cancelled',
+        text: trip.name || 'a trip',
       });
     }
 
