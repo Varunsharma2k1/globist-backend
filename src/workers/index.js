@@ -15,8 +15,11 @@ const { flushCounters } = require('../modules/engagement/engagement.service');
 const payments = require('../modules/payments/payments.service');
 const bookings = require('../modules/booking/booking.service');
 const ratings = require('../modules/reviews/ratings.service');
+const hubNews = require('../modules/regionHub/hubNews/newsJob');
 
 const MAINTENANCE_EVERY_MS = 60 * 1000;
+const HUB_NEWS_CHECK_MS = 60 * 60 * 1000; // each region refreshes only when stale
+const HUB_NEWS_FIRST_RUN_MS = 30 * 1000; // after boot, off the startup path
 
 async function processEventJob({ name, data }) {
   // Domain events (outbox relay target). Feed fan-out and the search
@@ -34,6 +37,7 @@ async function processCountersJob() {
 }
 
 let timer = null;
+let newsTimer = null;
 
 function registerAll() {
   const workers = [
@@ -41,6 +45,7 @@ function registerAll() {
     registerWorker(QUEUES.NOTIFY, processNotifyJob, { concurrency: 5 }),
     registerWorker(QUEUES.EVENTS, processEventJob),
     registerWorker(QUEUES.COUNTERS, processCountersJob, { concurrency: 1 }),
+    registerWorker(QUEUES.HUB_NEWS, hubNews.processJob, { concurrency: 2 }),
   ].filter(Boolean);
   return workers;
 }
@@ -60,6 +65,22 @@ async function scheduleMaintenance() {
       MAINTENANCE_EVERY_MS
     );
     timer.unref();
+  }
+  await scheduleHubNews();
+}
+
+/** Live region news: hourly staleness check (no-op without ANTHROPIC_API_KEY). */
+async function scheduleHubNews() {
+  if (!env.features.hubNews) return;
+  if (env.features.redis) {
+    const opts = { jobId: 'hub-news', attempts: 1 };
+    await enqueue(QUEUES.HUB_NEWS, 'refresh', {}, { ...opts, repeat: { every: HUB_NEWS_CHECK_MS } });
+    await enqueue(QUEUES.HUB_NEWS, 'refresh', {}, { attempts: 1, delay: HUB_NEWS_FIRST_RUN_MS });
+  } else if (!newsTimer) {
+    const run = () => hubNews.refreshDue().catch((e) => logger.warn('hub news failed', { err: e.message }));
+    setTimeout(run, HUB_NEWS_FIRST_RUN_MS).unref();
+    newsTimer = setInterval(run, HUB_NEWS_CHECK_MS);
+    newsTimer.unref();
   }
 }
 

@@ -17,9 +17,13 @@ module.exports = [
   ['/api/engagement', require('./engagement/engagement.routes')],
   ['/api/explore', require('./search/explore.routes')],
   ['/api/search', require('./search/places.routes')],
+  ['/api/trips', require('./tripMatch/match.routes')], // GET /match (before /:id)
   ['/api/trips', require('./trips/trips.routes')],
   ['/api/agencies', require('./trips/agencies.routes')],
   ['/api/agency', require('./agencyPortal/agencyPortal.routes')],
+  ['/api/home', require('./home/home.routes')], // GET / (one payload for Home)
+  ['/api/happening', require('./home/happening.routes')], // GET /?cursor=&limit=
+  ['/api/regions', require('./regionHub/hub.routes')], // /:id/hub, /:id/sections/:s, /:id/spots/:k
   ['/api/regions', require('./trips/regions.routes')],
   ['/api/bookings', require('./booking/booking.routes')],
   ['/api/payments', require('./payments/payments.routes').router],
@@ -29,4 +33,6 @@ module.exports = [
   ['/api/places', require('./places/places.routes')],
   ['/api/support', require('./support/support.routes')],
   ['/api/communities', require('./communities/communities.routes')],
+  ['/api/plans', require('./plans/plans.routes')],
+  ['/j', require('./plans/joinPage')], // invite link web fallback (not under /api)
 ];

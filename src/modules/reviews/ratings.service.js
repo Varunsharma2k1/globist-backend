@@ -108,13 +108,41 @@ async function forAgency(agencyId, { before, limit = PAGE } = {}) {
   breakdown.forEach((b) => {
     counts[b._id] = b.n;
   });
+  // Always from the real ratings, never the stored (possibly seeded) fields.
+  const count = breakdown.reduce((sum, b) => sum + b.n, 0);
+  const total = breakdown.reduce((sum, b) => sum + b._id * b.n, 0);
   return {
-    average: agency.rating || 0,
-    count: agency.reviewCount || 0,
+    average: count ? Math.round((total / count) * 10) / 10 : 0,
+    count,
     breakdown: counts,
     ratings: rows.slice(0, size),
     hasMore: rows.length > size,
   };
+}
+
+/**
+ * Startup: every agency's rating / reviewCount = its real, visible traveller
+ * ratings (0 when it has none). Wipes any seeded or hand-typed numbers. One
+ * aggregate + one bulk write, so it stays cheap with many agencies.
+ */
+async function syncAllAgencyRatings() {
+  const rows = await Rating.aggregate([
+    { $match: { hidden: false } },
+    { $group: { _id: '$agency', avg: { $avg: '$stars' }, n: { $sum: 1 } } },
+  ]);
+  const real = new Map(rows.map((r) => [String(r._id), r]));
+  const agencies = await Agency.find({}, 'rating reviewCount').lean();
+  const ops = [];
+  for (const a of agencies) {
+    const r = real.get(String(a._id));
+    const rating = r ? Math.round(r.avg * 10) / 10 : 0;
+    const reviewCount = r ? r.n : 0;
+    if (a.rating !== rating || a.reviewCount !== reviewCount) {
+      ops.push({ updateOne: { filter: { _id: a._id }, update: { $set: { rating, reviewCount } } } });
+    }
+  }
+  if (ops.length) await Agency.bulkWrite(ops, { ordered: false });
+  return ops.length;
 }
 
 /** Account deletion: drop the person's ratings and fix the agencies' scores. */
@@ -215,4 +243,5 @@ module.exports = {
   forAgency,
   recompute,
   removeUserRatings,
+  syncAllAgencyRatings,
 };

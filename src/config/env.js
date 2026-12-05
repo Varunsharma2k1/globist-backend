@@ -119,8 +119,29 @@ const env = {
     max: num('RATE_LIMIT_MAX', 300),
     authMax: num('RATE_LIMIT_AUTH_MAX', 20),
   },
+  // Region Hub page cache (public payload, one copy for everyone). 30 s – 1 h.
+  // Group trip plans. PUBLIC_BASE_URL = this API's public origin, used for
+  // invite links (https://<host>/j/<token>); falls back to the request host.
+  plans: { publicBaseUrl: str('PUBLIC_BASE_URL').replace(/\/+$/, '') },
+  hub: {
+    cacheTtlSec: Math.min(Math.max(num('HUB_CACHE_TTL_SEC', 300), 30), 3600),
+    // Regions where trips and operators are live; every other state shows its
+    // guide with trips "launching soon".
+    liveRegions: list('HUB_LIVE_REGIONS', ['himachal-pradesh', 'uttarakhand']),
+  },
+  // Live "Happening now" / "Don't miss" per region: Claude + web search on a
+  // schedule (off the request path). Off without ANTHROPIC_API_KEY; the
+  // sections then simply hide. Refresh every 3-48 h; each run is capped at 6 web searches per region.
+  hubNews: {
+    apiKey: str('ANTHROPIC_API_KEY'),
+    model: str('HUB_NEWS_MODEL', 'claude-opus-5-5'),
+    refreshHours: Math.min(Math.max(num('HUB_NEWS_REFRESH_HOURS', 12), 3), 48),
+    // Also keep every non-live state's guide warm (else: filled when first opened).
+    prewarmAll: bool('HUB_NEWS_PREWARM_ALL', false),
+  },
   // Demo data (fake agencies/trips + demo logins). Never in production.
-  seedOnEmpty: !isProd && bool('SEED_ON_EMPTY', true),
+  // Off by default: no demo data unless someone sets SEED_ON_EMPTY=true locally.
+  seedOnEmpty: !isProd && bool('SEED_ON_EMPTY', false),
   // Demo tools for showcasing the app (e.g. "Mark trip as completed").
   // Always off in production, whatever the setting says.
   demoTools: !isProd && bool('DEMO_TOOLS', true),
@@ -130,6 +151,7 @@ env.auth.accessTtl = env.auth.accessTtlSec; // jsonwebtoken takes seconds
 
 const s = env.storage;
 env.features = {
+  hubNews: Boolean(env.hubNews.apiKey) && bool('HUB_NEWS_ENABLED', true),
   googleSignIn: env.auth.googleClientIds.length > 0,
   jwtSecret: env.auth.jwtSecret !== 'triptape-dev-secret',
   mongo: Boolean(env.mongo.uri),

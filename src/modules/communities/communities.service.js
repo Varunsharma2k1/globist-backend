@@ -8,15 +8,7 @@ const { HttpError } = require('../../shared/http');
 const presence = require('../../shared/presence');
 const { CommunityMember, CommunityPost, CommunityComment, CommunityVote } = require('./community.models');
 
-const SLUGS = new Set([
-  'kedarkantha-club',
-  'offbeat-himalaya',
-  'solo-trippies',
-  'spiti-riders',
-  'homestay-hunters',
-  'monsoon-trails',
-  'frames-himalaya',
-]);
+const { SLUGS } = require('./communities.catalog');
 const FLAIRS = new Set(['Question', 'Trek Report', 'Photo', 'Tips', 'Hidden gem', 'Meet-up']);
 const PUBLIC_USER = 'name username avatar';
 const LIMITS = { title: 200, body: 5000, comment: 1000 };

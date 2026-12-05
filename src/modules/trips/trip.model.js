@@ -78,5 +78,8 @@ const tripSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+// Region Hub / trip match: trips in a region, or listing one of its places.
+tripSchema.index({ region: 1, status: 1 });
+tripSchema.index({ places: 1 });
 
 module.exports = mongoose.model('Trip', tripSchema);

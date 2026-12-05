@@ -33,5 +33,6 @@ agencySchema.index(
   { owner: 1 },
   { unique: true, partialFilterExpression: { owner: { $type: 'objectId' } }, name: 'owner_unique' }
 );
+agencySchema.index({ region: 1, rating: -1 });
 
 module.exports = mongoose.model('Agency', agencySchema);

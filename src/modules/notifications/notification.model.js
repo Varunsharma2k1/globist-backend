@@ -19,11 +19,17 @@ const notificationSchema = new mongoose.Schema(
         'rate_trip',
         'traveller_cancelled',
         'rating_reply',
+        // Group trip plans
+        'plan_joined',
+        'plan_item_added',
+        'plan_decided',
+        'plan_removed',
       ],
       required: true,
     },
     reel: { type: mongoose.Schema.Types.ObjectId, ref: 'Reel' },
     booking: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking' }, // rate_trip: which trip to rate
+    plan: { type: mongoose.Schema.Types.ObjectId, ref: 'Plan' }, // plan_*: which group plan
     text: { type: String, maxlength: 200, default: '' }, // comment preview / booking title
     read: { type: Boolean, default: false },
   },

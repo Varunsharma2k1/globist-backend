@@ -35,7 +35,7 @@ async function start() {
       .filter(([, v]) => v)
       .map(([k]) => k);
     logger.info(`connections enabled: ${on.length ? on.join(', ') : 'none — all dev fallbacks'}`);
-    if (!env.isProd) logger.info('demo login: riya.kapoor@triptape.app / Triptape@123');
+    if (env.seedOnEmpty) logger.info('demo login: riya.kapoor@triptape.app / Triptape@123');
   });
 
   const shutdown = async (signal) => {
