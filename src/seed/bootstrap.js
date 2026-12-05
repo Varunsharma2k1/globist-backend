@@ -3,12 +3,25 @@ const env = require('../config/env');
 const User = require('../modules/users/user.model');
 const seedDatabase = require('./seed');
 const { ensureDemoAccounts } = require('./demoAccounts');
+const { ensureHubContent } = require('../modules/regionHub/hubContent');
+const { syncAllAgencyRatings } = require('../modules/reviews/ratings.service');
+const logger = require('../infra/logger');
 
 async function bootstrapData() {
   await User.syncIndexes();
-  if (env.isProd) return; // demo data and demo logins are dev-only
-  if (env.seedOnEmpty && (await User.countDocuments()) === 0) await seedDatabase();
-  await ensureDemoAccounts();
+  if (!env.isProd) {
+    // Demo data and demo logins are dev-only.
+    // Demo data and demo logins only when explicitly asked (SEED_ON_EMPTY=true).
+    if (env.seedOnEmpty) {
+      if ((await User.countDocuments()) === 0) await seedDatabase();
+      await ensureDemoAccounts();
+    }
+  }
+  // Curated Region Hub content, every environment (after the seed, so it can
+  // backfill the seeded regions and tapes).
+  await ensureHubContent();
+  // Ratings shown anywhere come only from real travellers (no seeded numbers).
+  await syncAllAgencyRatings().catch((err) => logger.warn('[ratings] sync failed', { err: err.message }));
 }
 
 module.exports = { bootstrapData };

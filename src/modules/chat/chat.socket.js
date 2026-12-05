@@ -14,6 +14,7 @@
  *   conversation:read { conversationId, userId, at }
  *   typing            { conversationId, userId, isTyping }
  *   presence          { userId, online }
+ *   plan:updated      { planId, reason } (after plan:subscribe { planId })
  */
 const { Server } = require('socket.io');
 const { userFromToken } = require('../../shared/middleware/auth');
@@ -86,6 +87,24 @@ function attachSocket(httpServer, { origins }) {
             chat.emitToUser(p._id, 'typing', { conversationId, userId, isTyping: !!isTyping });
           }
         }
+        return {};
+      })
+    );
+
+    // Group plans: join the plan's room only after a membership check.
+    socket.on(
+      'plan:subscribe',
+      handler(async ({ planId }) => {
+        const { planFor } = require('../plans/plans.access'); // lazy: plans depends on chat
+        await planFor(String(planId || ''), userId, { lean: true });
+        socket.join(`plan:${planId}`);
+        return {};
+      })
+    );
+    socket.on(
+      'plan:unsubscribe',
+      handler(async ({ planId }) => {
+        socket.leave(`plan:${String(planId || '')}`);
         return {};
       })
     );

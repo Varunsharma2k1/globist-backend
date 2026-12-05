@@ -194,4 +194,23 @@ router.get('/agency/:agencyId', async (req, res, next) => {
   }
 });
 
+// GET /api/reels/:id: one playable tape, shaped like a feed item (Home's
+// "Tape of the day" opens the viewer by id).
+router.get(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(404).json({ message: 'Tape not found' });
+    const reel = await Reel.findOne({
+      _id: req.params.id,
+      status: { $in: ['ready', null] },
+      mediaUrl: { $nin: [null, ''] },
+    })
+      .populate('user', 'name explorerTier stats avatar')
+      .populate('agency', 'name location startingPrice rating imageType');
+    if (!reel) return res.status(404).json({ message: 'Tape not found' });
+    res.set('Cache-Control', 'public, max-age=60');
+    return res.json(reel);
+  })
+);
+
 module.exports = router;

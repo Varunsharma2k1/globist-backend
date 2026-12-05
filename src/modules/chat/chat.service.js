@@ -34,6 +34,20 @@ const USER_FIELDS = 'name avatar role explorerTier isVerified';
 /** Shapes a conversation for one viewer: the other person, their unread count. */
 function serializeConversation(conv, viewerId) {
   const me = String(viewerId);
+  if (conv.kind === 'group') {
+    return {
+      _id: conv._id,
+      kind: 'group',
+      plan: conv.plan,
+      other: { _id: null, name: conv.title || 'Group plan', avatar: '', role: 'group', isVerified: false },
+      members: conv.participants.length,
+      agency: null,
+      lastMessage: conv.lastMessage?.createdAt ? conv.lastMessage : null,
+      unread: conv.unread?.get(me) || 0,
+      otherLastReadAt: null,
+      updatedAt: conv.updatedAt,
+    };
+  }
   const other = conv.participants.find((p) => String(p._id || p) !== me) || {};
   const agency = conv.agency && conv.agency.name ? conv.agency : null;
   return {
@@ -197,7 +211,10 @@ async function sendMessage(conversationId, senderId, { text, clientId } = {}) {
     // Push for when the app is backgrounded; the app ignores it in the open thread.
     notifications
       .notify(p._id, {
-        title: sender?.name || 'New message',
+        title:
+          updated.kind === 'group'
+            ? `${sender?.name || 'Someone'} · ${updated.title || 'Group plan'}`
+            : sender?.name || 'New message',
         body: body.length > 120 ? `${body.slice(0, 117)}…` : body,
         data: { type: 'chat', conversationId: String(conv._id) },
       })
@@ -221,7 +238,46 @@ async function unreadTotal(userId) {
   return convs.reduce((sum, c) => sum + (c.unread?.[String(userId)] || 0), 0);
 }
 
+/**
+ * Group chat for a trip plan: created once (upsert on pairKey "plan:<id>"),
+ * participants kept in step with the plan's members by the plans module.
+ */
+async function ensureGroupConversation(planId, title, memberIds) {
+  const conv = await Conversation.findOneAndUpdate(
+    { pairKey: `plan:${planId}` },
+    {
+      $setOnInsert: { pairKey: `plan:${planId}`, kind: 'group', plan: planId },
+      $set: { title: String(title || '').slice(0, 80) },
+      $addToSet: { participants: { $each: memberIds } },
+    },
+    { upsert: true, new: true }
+  );
+  return conv._id;
+}
+
+const setGroupMembers = (planId, { add, remove, title } = {}) =>
+  Conversation.updateOne(
+    { pairKey: `plan:${planId}` },
+    {
+      ...(add ? { $addToSet: { participants: add } } : {}),
+      ...(remove ? { $pull: { participants: remove }, $unset: { [`unread.${remove}`]: 1 } } : {}),
+      ...(title ? { $set: { title: String(title).slice(0, 80) } } : {}),
+    }
+  );
+
+/** Socket helpers for the plans module (room = "plan:<id>"). */
+const emitToRoom = (room, event, payload) => {
+  if (io) io.to(room).emit(event, payload);
+};
+const leaveRoom = (userId, room) => {
+  io?.in(`user:${userId}`).socketsLeave(room);
+};
+
 module.exports = {
+  ensureGroupConversation,
+  setGroupMembers,
+  emitToRoom,
+  leaveRoom,
   setIO,
   disconnectSession,
   emitToUser,

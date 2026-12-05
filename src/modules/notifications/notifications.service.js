@@ -55,6 +55,10 @@ const PUSH_TEXT = {
   booking_cancelled: (name, text) =>
     `${name} cancelled your ${text} booking. Any points you used are back in your wallet.`,
   rate_trip: (_name, text) => `How was ${text}? Tap to rate it ⭐`,
+  plan_joined: (name, text) => `${name} joined your plan “${text}”`,
+  plan_item_added: (name, text) => `${name} shortlisted ${text}`,
+  plan_decided: (name, text) => `It's decided: ${text} 🎒 Tap to book your seat`,
+  plan_removed: (_name, text) => `You were removed from the plan “${text}”`,
   traveller_cancelled: (name, text) => `${name} cancelled their ${text} booking. Their seats are free again.`,
   rating_reply: (name, text) => `${name} replied to your review: “${text}”`,
 };
@@ -69,9 +73,9 @@ const placeOf = (location) =>
  * your own actions. Likes/follows are de-duplicated (liking, unliking and
  * liking again doesn't spam the owner).
  */
-async function record({ user, actor, type, reel, booking, text = '' }) {
+async function record({ user, actor, type, reel, booking, plan, text = '' }) {
   if (!user || (actor && String(actor) === String(user))) return;
-  const doc = { user, actor, type, reel, booking, text: String(text).slice(0, 200) };
+  const doc = { user, actor, type, reel, booking, plan, text: String(text).slice(0, 200) };
   if (type === 'like' || type === 'follow') {
     const res = await Notification.updateOne(
       { user, actor, type, ...(reel ? { reel } : {}) },
@@ -87,7 +91,12 @@ async function record({ user, actor, type, reel, booking, text = '' }) {
   notify(user, {
     title: 'TripTape',
     body: PUSH_TEXT[type](who, text, where ? ` from ${where}` : ''),
-    data: { type, reel: reel ? String(reel) : '', booking: booking ? String(booking) : '' },
+    data: {
+      type,
+      reel: reel ? String(reel) : '',
+      booking: booking ? String(booking) : '',
+      plan: plan ? String(plan) : '',
+    },
   }).catch(() => {});
 }
 

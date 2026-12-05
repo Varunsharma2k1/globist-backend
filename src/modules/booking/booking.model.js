@@ -47,5 +47,7 @@ bookingSchema.set('toJSON', {
     return ret;
   },
 });
+// Demand signals ("N booked this month") per trip.
+bookingSchema.index({ trip: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Booking', bookingSchema);

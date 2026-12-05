@@ -11,6 +11,11 @@ const regionSchema = new mongoose.Schema(
     isFeatured: { type: Boolean, default: false },
     imageUrl: { type: String, default: '' },
     tagline: { type: String, default: '' },
+    // Region Hub: stable URL key ("himachal-pradesh") and the places state
+    // code ("HP"). Optional: derived from the name when missing (regionHub/regionKeys).
+    key: { type: String, trim: true, lowercase: true, index: { unique: true, sparse: true } },
+    stateCode: { type: String, trim: true, uppercase: true },
+    heroTape: { type: mongoose.Schema.Types.ObjectId, ref: 'Reel' }, // curated hero video
   },
   { timestamps: true }
 );

@@ -15,6 +15,7 @@ const QUEUES = Object.freeze({
   NOTIFY: 'notify', // push / sms / email
   EVENTS: 'events', // domain events (outbox relay → fan-out, indexer)
   COUNTERS: 'counters', // periodic Redis → DB flush
+  HUB_NEWS: 'hub-news', // hourly check: refresh stale region news (Claude + web search)
 });
 
 const DEFAULT_JOB_OPTS = {

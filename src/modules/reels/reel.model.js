@@ -30,8 +30,20 @@ const reelSchema = new mongoose.Schema(
     rawKey: { type: String },
     hlsUrl: { type: String, default: '' },
     thumbnailUrl: { type: String, default: '' },
+    // Lowercased, trimmed `location`: the same key places use, indexed so
+    // region/spot pages find their tapes without scanning (set on save).
+    locationKey: { type: String, default: '' },
   },
   { timestamps: true }
 );
+
+reelSchema.pre('save', function setLocationKey() {
+  if (this.isModified('location') || this.locationKey == null) {
+    this.locationKey = String(this.location || '')
+      .trim()
+      .toLowerCase();
+  }
+});
+reelSchema.index({ locationKey: 1, createdAt: -1, _id: -1 });
 
 module.exports = mongoose.model('Reel', reelSchema);
