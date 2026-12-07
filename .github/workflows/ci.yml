@@ -19,6 +19,13 @@ jobs:
     name: Lint, format, test
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # A throwaway Redis (Valkey, like Render Key Value) for the feed tests below.
+    services:
+      redis:
+        image: valkey/valkey:8
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "valkey-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -29,6 +36,10 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm test
+      # Same feed tests again on real Redis (npm test uses the in-memory fallback).
+      - run: node --test --test-concurrency=1 test/feed.test.js test/feedRedis.test.js
+        env:
+          TEST_REDIS_URL: redis://localhost:6379
       # Fail on known critical vulnerabilities in what we ship.
       - run: npm audit --omit=dev --audit-level=critical
 

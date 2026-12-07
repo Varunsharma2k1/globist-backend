@@ -10,5 +10,8 @@ const likeSchema = new mongoose.Schema(
 );
 likeSchema.index({ user: 1, reel: 1 }, { unique: true });
 likeSchema.index({ user: 1, createdAt: -1 });
+// Per-tape: count a tape's likes (counter flush) and its recent likes
+// (the "taking off" notification). Without it both scan every like.
+likeSchema.index({ reel: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Like', likeSchema);

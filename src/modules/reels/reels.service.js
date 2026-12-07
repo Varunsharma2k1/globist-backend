@@ -90,6 +90,22 @@ function tapeStats() {
   });
 }
 
+/**
+ * Top 6 tapes by likes. Every visitor sees the same list, so it's cached for
+ * 5 minutes instead of sorting the collection on every request.
+ */
+function trendingReels() {
+  return remember('reels:trending:v1', 300, () =>
+    Reel.find(PLAYABLE)
+      .select('-rawKey -booking -likedBy')
+      .populate('user', 'name explorerTier avatar')
+      .populate('agency', 'name location startingPrice rating imageType')
+      .sort({ likes: -1 })
+      .limit(6)
+      .lean()
+  );
+}
+
 /** Playable tapes per tagged location: [{ key, name, count }] (key = lower/trimmed). */
 async function countByLocation() {
   const rows = await Reel.aggregate([
@@ -117,6 +133,8 @@ function userReels(userId, { limit = 60 } = {}) {
 }
 
 module.exports = {
+  PLAYABLE,
+  trendingReels,
   userReels,
   resolveAffiliation,
   agencyReels,

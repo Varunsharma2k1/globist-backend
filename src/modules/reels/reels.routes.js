@@ -2,7 +2,8 @@ const express = require('express');
 const env = require('../../config/env');
 const router = express.Router();
 const Reel = require('./reel.model');
-const { resolveAffiliation, agencyReels, tapeStats, userReels } = require('./reels.service');
+const { resolveAffiliation, agencyReels, tapeStats, userReels, trendingReels } = require('./reels.service');
+const feed = require('../feed/feed.service');
 const places = require('../places/places.service');
 const engagement = require('./engagement.service');
 const rateLimit = require('../../shared/middleware/rateLimit');
@@ -55,51 +56,24 @@ router.get('/stats', async (req, res, next) => {
   }
 });
 
-// GET /api/reels — Cursor-based feed (scalable infinite scroll)
-router.get('/', optionalAuth, async (req, res, next) => {
-  try {
-    const { cursor, limit = 5, agency } = req.query;
-    const filter = {};
-    if (agency) filter.agency = agency;
+// GET /api/reels?cursor=&limit=&agency= — the same paged, cached feed as
+// GET /api/feed (kept so older app builds keep working). See feed.service.js.
+router.get(
+  '/',
+  optionalAuth,
+  asyncHandler(async (req, res) => {
+    const { cursor, limit, agency } = req.query;
+    res.json(await feed.getFeedPage({ cursor, limit, agency, userId: req.user?._id }));
+  })
+);
 
-    // Cursor is a createdAt timestamp — fetch reels older than cursor
-    if (cursor) {
-      filter.createdAt = { $lt: new Date(cursor) };
-    }
-
-    const reels = await Reel.find(filter)
-      .populate('user', 'name explorerTier stats avatar')
-      .populate('agency', 'name location startingPrice rating imageType')
-      .sort({ createdAt: -1 })
-      .limit(parseInt(limit) + 1); // Fetch one extra to determine if there's a next page
-
-    const hasMore = reels.length > parseInt(limit);
-    const results = hasMore ? reels.slice(0, -1) : reels;
-    const nextCursor = results.length > 0 ? results[results.length - 1].createdAt.toISOString() : null;
-
-    res.json({
-      reels: results,
-      nextCursor,
-      hasMore,
-    });
-  } catch (error) {
-    next(error);
-  }
-});
-
-// GET /api/reels/trending — Get trending reels
-router.get('/trending', async (req, res, next) => {
-  try {
-    const reels = await Reel.find()
-      .populate('user', 'name explorerTier avatar')
-      .populate('agency', 'name location startingPrice rating imageType')
-      .sort({ likes: -1 })
-      .limit(6);
-    res.json(reels);
-  } catch (error) {
-    next(error);
-  }
-});
+// GET /api/reels/trending — top 6 playable tapes by likes (cached 5 min)
+router.get(
+  '/trending',
+  asyncHandler(async (req, res) => {
+    res.json(await trendingReels());
+  })
+);
 
 // POST /api/reels — create a tape from a mediaUrl. Dev/test only: it would let
 // anyone point a tape at any outside video. Real posting is POST /api/media/reels,
@@ -131,6 +105,7 @@ router.post('/', auth, async (req, res, next) => {
 
     await reel.save();
     places.warm(reel.location); // map pin for this location (background)
+    await feed.onReelReady(reel); // playable straight away: into the feed now
 
     const populatedReel = await Reel.findById(reel._id)
       .populate('user', 'name explorerTier avatar')

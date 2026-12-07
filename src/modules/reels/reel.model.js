@@ -46,4 +46,15 @@ reelSchema.pre('save', function setLocationKey() {
 });
 reelSchema.index({ locationKey: 1, createdAt: -1, _id: -1 });
 
+// One index per way the app lists reels, so none of them scans the whole
+// collection and sorts it in memory (that gets slower with every new reel).
+//   feed (newest first, playable only) → status + createdAt + _id (the cursor)
+//   a person's tapes (profile, /mine)  → user + createdAt
+//   an agency's tapes                  → agency + createdAt
+//   trending (most liked)              → status + likes
+reelSchema.index({ status: 1, createdAt: -1, _id: -1 });
+reelSchema.index({ user: 1, createdAt: -1 });
+reelSchema.index({ agency: 1, createdAt: -1 });
+reelSchema.index({ status: 1, likes: -1 });
+
 module.exports = mongoose.model('Reel', reelSchema);

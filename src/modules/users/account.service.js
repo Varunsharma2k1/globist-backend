@@ -11,15 +11,19 @@ const Review = require('../reviews/review.model'); // old agency comments (remov
 const sessions = require('../auth/session.service');
 const communities = require('../communities/communities.service');
 const ratings = require('../reviews/ratings.service');
+const feed = require('../feed/feed.service');
 
 async function deleteAccount(userId) {
   // Sign out everywhere first, so no device keeps a working session.
   await sessions.revokeAllForUser(userId, { reason: 'user_deleted' });
+  // Take their tapes out of the Redis feed (needs ids + dates, so read them first).
+  const ownReels = await Reel.find({ user: userId }).select('_id createdAt').lean();
   const [reels, follows, reviews] = await Promise.all([
     Reel.deleteMany({ user: userId }),
     Follow.deleteMany({ $or: [{ follower: userId }, { following: userId }] }),
     Review.deleteMany({ user: userId }),
   ]);
+  await feed.onReelsRemoved(ownReels);
   await communities.removeUserData(userId);
   await ratings.removeUserRatings(userId);
   await User.deleteOne({ _id: userId });

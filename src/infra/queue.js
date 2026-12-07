@@ -27,12 +27,20 @@ const DEFAULT_JOB_OPTS = {
 
 const queues = new Map();
 const localHandlers = new Map(); // queueName -> async (job) => {}
+// BullMQ doesn't close Redis connections it was handed, so we track ours
+// and close them in close() (otherwise tests and scripts never exit).
+const connections = [];
+const connect = () => {
+  const conn = newBullConnection();
+  connections.push(conn);
+  return conn;
+};
 
 function getQueue(name) {
   if (!env.features.redis) return null;
   if (!queues.has(name)) {
     const { Queue } = require('bullmq');
-    queues.set(name, new Queue(name, { connection: newBullConnection(), defaultJobOptions: DEFAULT_JOB_OPTS }));
+    queues.set(name, new Queue(name, { connection: connect(), defaultJobOptions: DEFAULT_JOB_OPTS }));
   }
   return queues.get(name);
 }
@@ -57,6 +65,20 @@ async function enqueue(queueName, jobName, data, opts = {}) {
 }
 
 /**
+ * Run a job every `everyMs`, on whichever worker is free (BullMQ "job
+ * scheduler"). Safe to call on every boot and from several processes: the
+ * same `schedulerId` updates the one schedule instead of adding another.
+ *
+ * Returns null without Redis; the caller then uses a plain setInterval.
+ * (BullMQ 6 ignores the old `repeat` option on add(), so don't use that.)
+ */
+async function schedule(queueName, schedulerId, everyMs, jobName, data = {}, opts = {}) {
+  const q = getQueue(queueName);
+  if (!q) return null;
+  return q.upsertJobScheduler(schedulerId, { every: everyMs }, { name: jobName, data, opts });
+}
+
+/**
  * Register a processor. With Redis this starts a BullMQ Worker (call from
  * the worker process); without Redis it's used inline by `enqueue`.
  */
@@ -64,16 +86,23 @@ function registerWorker(queueName, handler, { concurrency = 2 } = {}) {
   localHandlers.set(queueName, handler);
   if (!env.features.redis) return null;
   const { Worker } = require('bullmq');
-  const worker = new Worker(queueName, handler, { connection: newBullConnection(), concurrency });
+  const worker = new Worker(queueName, handler, { connection: connect(), concurrency });
   worker.on('failed', (job, err) =>
     logger.warn('job failed', { queue: queueName, job: job?.name, attempts: job?.attemptsMade, err: err.message })
   );
   return worker;
 }
 
+/** How many jobs a queue holds right now (for /api/health/deps). null without Redis. */
+async function counts(queueName) {
+  const q = getQueue(queueName);
+  return q ? q.getJobCounts('waiting', 'active', 'delayed', 'failed') : null;
+}
+
 async function close() {
   await Promise.all([...queues.values()].map((q) => q.close()));
   queues.clear();
+  await Promise.all(connections.splice(0).map((c) => c.quit().catch(() => c.disconnect())));
 }
 
-module.exports = { QUEUES, enqueue, registerWorker, close };
+module.exports = { QUEUES, enqueue, schedule, registerWorker, counts, close };

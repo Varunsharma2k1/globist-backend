@@ -95,7 +95,28 @@ Each module can be built by a different person at the same time. Fill in the own
 
 ## The HLD flows in code
 
-**A · Watch the feed**: `GET /api/feed`. Pages are cache-aside in Redis for 60 s, then Mongo. The app should send views in batches to `POST /api/engagement/batch`; the maintenance job flushes the counters to the reels every 60 s.
+**A · Watch the feed**: `GET /api/feed?cursor=&limit=` (logic in `modules/feed/feed.service.js`; the older `GET /api/reels` serves the same pages).
+- **Paging:** 10 reels per page (max 30). Each page returns `nextCursor` = `"<createdAt ISO>_<_id>"`, and the `_id` part keeps the order exact when reels share a timestamp. Only playable tapes are listed.
+- **Redis, in three parts:** a like never invalidates anything.
+
+  | Key | What | File |
+  |---|---|---|
+  | `feed:index:v1` | IDs of the newest 1000 playable reels in feed order (sorted set, entries `"<ms>:<id>"`) | `feed/feedIndex.js` |
+  | `reel:card:v1:{id}` | caption, video URLs, creator, agency (1 h TTL, no counts) | `reels/reelCards.js` |
+  | `reel:cnt:v1:{id}` | live `likes`, `comments`, `views` (hash) | `reels/counters.js` |
+
+  A warm page costs 0 Mongo queries for a guest. A signed-in user adds one `$in` on `Like` for `likedByMe`.
+- **Falls back to Mongo** (index `{status, createdAt, _id}`, pages cached 60 s) for an agency's feed, pages older than the newest `FEED_INDEX_SIZE` reels, or while the index is being refilled.
+- **Keeping it in step:**
+  - The transcode job and the create route call `feed.onReelReady`. Account deletion and the cleanup script call `feed.onReelsRemoved`.
+  - Every 10 min the index is refilled from Mongo, which repairs anything a hook missed.
+  - If the feed finds a reel gone from Mongo, it drops it from the index.
+- **Counts:** likes, comments and views go to Redis, never `$inc` on the reel document. The worker's flush runs every 60 s and writes them to Mongo.
+  - It recounts likes and comments from the `Like`/`Comment` rows, so a drifted count heals itself.
+  - Views exist only in Redis until flushed, so a Redis restart can lose up to a minute of views.
+- **App:** a feed that fits in one page loops as before. A longer one loads the next page 3 reels before the end.
+- **Views:** a tape on screen for 3 s is queued and sent in batches every 10 s to `POST /api/engagement/batch`.
+- **Tests:** `npm test` runs on the in-memory fallback. CI also runs `test/feed*.test.js` on a real Valkey via `TEST_REDIS_URL`.
 
 **B · Upload a reel**:
 1. `POST /api/media/upload-url` returns a presigned R2 PUT.
@@ -136,6 +157,17 @@ Without `pay: true` the legacy instant-confirm flow still runs, so the current a
 | `npm run dev` | API + sockets (+ jobs inline when there's no Redis) |
 | `npm run worker` | separate worker process (needs `REDIS_URL`) |
 | `RUN_WORKERS_IN_API=true npm start` | HLD Tier 1: API + worker on one box |
+
+**Where background jobs run** (`workers.queuesFor` in `src/workers/index.js`):
+
+| Setup | API process | Worker process |
+|---|---|---|
+| No `REDIS_URL` | every job, inline | — (refuses to start) |
+| Redis + R2 | none | every queue |
+| Redis, no R2 | `transcode` only (uploads are on the API's own disk) | every queue except `transcode` |
+| `RUN_WORKERS_IN_API=true` | every queue | every queue it can (BullMQ hands each job to one of them) |
+
+Check `GET /api/health/deps` → `workers.heartbeat`. The maintenance job writes the heartbeat every 60 s. If it says `stale` or `no heartbeat`, the worker service is down: uploads stay `processing` and views stop being saved. `workers.transcodeQueue` shows any backlog.
 | `npm run db:migrate` | apply Postgres migrations |
 | `npm test` | smoke tests |
 | `docker compose up -d` | local Mongo/Postgres/Valkey/MinIO |
@@ -143,7 +175,12 @@ Without `pay: true` the legacy instant-confirm flow still runs, so the current a
 ## Next steps (in HLD order)
 
 1. **R2 for uploads.** Set `R2_*` and point the app's post-reel flow at `/api/media/*`.
-2. **Hosting.** Runs on Render as a Docker web service (see `render.yaml`, `Dockerfile`). Move to EC2/ECS (Tier 1) when traffic needs it; the image is the same.
+2. **Hosting.** Runs on Render from `render.yaml`, which defines three services:
+   - `triptape-api`: Docker web service.
+   - `triptape-redis`: Key Value, `noeviction` so queued jobs are never dropped.
+   - `triptape-worker`: the same image, running `node src/workers/index.js`. It copies its secrets from the API with `fromService`.
+
+   Move to EC2/ECS (Tier 1) when traffic needs it; the image is the same.
 3. **Bookings and payments to Postgres.** The schema is in `db/postgres/migrations/001_init.sql` (slots, bookings, payments, ledger, outbox). Swap the booking and payments services to `infra/postgres.tx` with `UPDATE trip_slots SET seats_left = seats_left - n WHERE seats_left >= n`.
-4. **Redis in production.** Shared caches, rate limits and holds, plus BullMQ workers.
+4. **Redis in production** (done in `render.yaml`). It holds shared caches, rate limits, holds and BullMQ jobs. A Redis outage degrades gracefully: `remember()` falls back to the database, and rate limits fail open. Seat holds and idempotency still need Redis.
 5. **Outbox relay worker**, then feed fan-out and the search indexer on the `events` queue.

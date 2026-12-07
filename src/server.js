@@ -11,6 +11,7 @@ const { initObservability, close: closeObservability } = require('./infra/observ
 const postgres = require('./infra/postgres');
 const redis = require('./infra/redis');
 const queue = require('./infra/queue');
+const { QUEUES } = queue;
 const { attachSocket } = require('./modules/chat/chat.socket');
 const workers = require('./workers');
 const { bootstrapData } = require('./seed/bootstrap');
@@ -18,13 +19,17 @@ const { bootstrapData } = require('./seed/bootstrap');
 async function start() {
   initObservability();
   await connectDB();
+  await redis.whenReady(); // before any request or job can use the cache
   await bootstrapData();
 
-  // Without Redis jobs run inline, so their processors must be registered here.
-  // With Redis they run in `npm run worker`, unless RUN_WORKERS_IN_API=true.
-  const inApi = !env.features.redis || process.env.RUN_WORKERS_IN_API === 'true';
-  const running = inApi ? workers.registerAll() : [];
-  if (inApi) await workers.scheduleMaintenance();
+  // Which background queues this process handles (see workers.queuesFor):
+  // all of them without Redis or with RUN_WORKERS_IN_API=true; otherwise
+  // none (the worker service does them), except transcoding when uploads
+  // are on this server's disk because R2 isn't set up.
+  const queues = workers.queuesFor('api');
+  const running = workers.registerAll(queues);
+  if (queues.includes(QUEUES.COUNTERS)) await workers.scheduleMaintenance();
+  if (queues.length && env.features.redis) logger.info(`queues handled in the API: ${queues.join(', ')}`);
 
   const server = http.createServer(app);
   attachSocket(server, { origins: env.corsOrigins });

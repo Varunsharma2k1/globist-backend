@@ -15,6 +15,8 @@ const Reel = require('../src/modules/reels/reel.model');
 const Like = require('../src/modules/reels/like.model');
 const ReelComment = require('../src/modules/reels/comment.model');
 const Notification = require('../src/modules/notifications/notification.model');
+const feed = require('../src/modules/feed/feed.service');
+const redis = require('../src/infra/redis');
 
 // Our media bucket's public address (CDN_BASE_URL), or Cloudflare's own R2 hosts.
 function onR2(url) {
@@ -53,11 +55,13 @@ async function main() {
       Notification.deleteMany({ reel: { $in: ids } }),
       Reel.deleteMany({ _id: { $in: ids } }),
     ]);
+    await feed.onReelsRemoved(reels); // and out of the Redis feed (index + cards)
     console.log(
       `\nDeleted ${gone.deletedCount} tapes, ${likes.deletedCount} likes, ${comments.deletedCount} comments, ${notes.deletedCount} notifications.`
     );
   }
   await mongoose.disconnect();
+  await redis.close();
 }
 
 main().catch((e) => {

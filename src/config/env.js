@@ -72,6 +72,12 @@ const env = {
     ssl: bool('PG_SSL', true),
   },
   redis: { url: str('REDIS_URL') }, // cache, rate limits, seat holds, BullMQ, socket adapter
+  // With Redis, background jobs run in the separate worker service (npm run worker).
+  // true = also run them inside the API (one-box setup, no worker service).
+  workers: { inApi: bool('RUN_WORKERS_IN_API', false) },
+  // How many of the newest reels the Redis feed index holds; older pages come
+  // from Mongo. (Tests set it small to exercise the hand-over.)
+  feed: { indexSize: Math.max(num('FEED_INDEX_SIZE', 1000), 1) },
 
   // ── Media (Cloudflare R2, S3-compatible) ─────────────────────
   storage: {

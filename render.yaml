@@ -1,6 +1,12 @@
-# Render Blueprint: Render reads this file to create and configure the API.
+# Render Blueprint: Render reads this file to create and configure the API,
+# its Redis (Key Value) and the background worker.
 # Dashboard → New → Blueprint → pick this repo. Secrets marked `sync: false`
-# are typed into the Render dashboard once; they never live in git.
+# are typed into the Render dashboard once (on the API); they never live in
+# git. The worker copies them from the API with `fromService`.
+#
+#   triptape-api     web     HTTP API + chat sockets
+#   triptape-redis   Redis   cache, rate limits, seat holds, job queue
+#   triptape-worker  worker  transcoding, view-count flush, notifications, news
 services:
   - type: web
     name: triptape-api
@@ -17,6 +23,11 @@ services:
         value: production
       - key: PORT
         value: 5001
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: triptape-redis
+          property: connectionString
       - key: DEMO_TOOLS
         value: 'false'
       - key: JWT_SECRET
@@ -43,3 +54,59 @@ services:
         sync: false
       - key: SENTRY_DSN
         sync: false
+
+  # Redis for everything shared between servers. `noeviction` because the job
+  # queue lives here too: when memory is full Redis must refuse new writes,
+  # never silently delete a queued upload job. (Every cache key has a TTL, so
+  # the cache cleans itself up.) Free = 25 MB, 50 connections, and no
+  # persistence: a restart empties it, which only costs a few cache misses
+  # and any jobs queued at that moment. Move to `256mb` with persistence
+  # once that matters.
+  - type: keyvalue
+    name: triptape-redis
+    region: singapore # same region as the API, so it's reachable on the private network
+    plan: free
+    maxmemoryPolicy: noeviction
+    ipAllowList: [] # private network only: nothing outside Render can connect
+
+  # Background jobs, off the API box, so FFmpeg never slows down requests.
+  # Same Docker image as the API, different start command. Workers have no
+  # free plan; 0.5c-512mb is the smallest (fine for 720p tapes, one at a time).
+  - type: worker
+    name: triptape-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node src/workers/index.js
+    region: singapore
+    plan: 0.5c-512mb
+    branch: main
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: triptape-redis
+          property: connectionString
+      # Copied from the API, so each secret is typed in one place only. If you
+      # add a secret by hand that background jobs use (FCM, MSG91, SES,
+      # ANTHROPIC_API_KEY, DATABASE_URL…), add it to this list the same way.
+      - key: JWT_SECRET
+        fromService: { type: web, name: triptape-api, envVarKey: JWT_SECRET }
+      - key: MONGO_URI
+        fromService: { type: web, name: triptape-api, envVarKey: MONGO_URI }
+      - key: R2_ACCOUNT_ID
+        fromService: { type: web, name: triptape-api, envVarKey: R2_ACCOUNT_ID }
+      - key: R2_ACCESS_KEY_ID
+        fromService: { type: web, name: triptape-api, envVarKey: R2_ACCESS_KEY_ID }
+      - key: R2_SECRET_ACCESS_KEY
+        fromService: { type: web, name: triptape-api, envVarKey: R2_SECRET_ACCESS_KEY }
+      - key: R2_RAW_BUCKET
+        fromService: { type: web, name: triptape-api, envVarKey: R2_RAW_BUCKET }
+      - key: R2_MEDIA_BUCKET
+        fromService: { type: web, name: triptape-api, envVarKey: R2_MEDIA_BUCKET }
+      - key: CDN_BASE_URL
+        fromService: { type: web, name: triptape-api, envVarKey: CDN_BASE_URL }
+      - key: SENTRY_DSN
+        fromService: { type: web, name: triptape-api, envVarKey: SENTRY_DSN }

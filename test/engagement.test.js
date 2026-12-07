@@ -12,6 +12,12 @@ const { connectDB, disconnectDB } = require('../src/infra/mongo');
 const Reel = require('../src/modules/reels/reel.model');
 const Like = require('../src/modules/reels/like.model');
 const Notification = require('../src/modules/notifications/notification.model');
+const { flushCounters } = require('../src/modules/engagement/engagement.service');
+// Counts live in Redis first; Mongo catches up on the worker's flush (every 60 s).
+const savedReel = async (id) => {
+  await flushCounters();
+  return Reel.findById(id).lean();
+};
 
 let server;
 let base;
@@ -52,13 +58,17 @@ test('likes count each person once, survive repeats, and notify the owner once',
   const id = String(reel._id);
 
   assert.equal((await call('PUT', `/reels/${id}/like`)).status, 401);
-  await Promise.all([1, 2, 3].map(() => call('PUT', `/reels/${id}/like`, null, fan.token))); // rapid taps
-  assert.equal((await Reel.findById(id).lean()).likes, 1);
+  const taps = await Promise.all([1, 2, 3].map(() => call('PUT', `/reels/${id}/like`, null, fan.token))); // rapid taps
+  assert.ok(
+    taps.every((t) => t.data.likes === 1),
+    'every tap reports the one like'
+  );
+  assert.equal((await savedReel(id)).likes, 1);
   assert.deepEqual((await call('GET', '/reels/liked-ids', null, fan.token)).data, [id]);
 
   await call('DELETE', `/reels/${id}/like`, null, fan.token);
-  await call('DELETE', `/reels/${id}/like`, null, fan.token);
-  assert.equal((await Reel.findById(id).lean()).likes, 0);
+  assert.equal((await call('DELETE', `/reels/${id}/like`, null, fan.token)).data.likes, 0);
+  assert.equal((await savedReel(id)).likes, 0);
   await call('PUT', `/reels/${id}/like`, null, fan.token); // like again
   await sleep(50);
   assert.equal(await Notification.countDocuments({ user: owner.user._id, type: 'like' }), 1);
@@ -79,13 +89,13 @@ test('comments: stored, counted, notify the owner, deletable by author or tape o
   const c = (await call('POST', `/reels/${id}/comments`, { text: 'Stunning! 😍' }, fan.token)).data;
   assert.equal(c.user.name, fan.user.name);
   assert.equal(c.user.email, undefined);
-  assert.equal((await Reel.findById(id).lean()).comments, 1);
+  assert.equal((await savedReel(id)).comments, 1);
   const list = (await call('GET', `/reels/${id}/comments`)).data;
   assert.equal(list[0].text, 'Stunning! 😍');
 
   assert.equal((await call('DELETE', `/reels/comments/${c._id}`, null, stranger.token)).status, 403);
   assert.equal((await call('DELETE', `/reels/comments/${c._id}`, null, owner.token)).status, 200);
-  assert.equal((await Reel.findById(id).lean()).comments, 0);
+  assert.equal((await savedReel(id)).comments, 0);
   await sleep(50);
   assert.equal(await Notification.countDocuments({ user: owner.user._id, type: 'comment' }), 1);
 });

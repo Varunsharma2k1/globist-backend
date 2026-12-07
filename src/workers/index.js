@@ -1,6 +1,7 @@
 /**
  * Background workers (HLD: Fargate Spot workers; Tier 1 runs them on the
- * API box). `registerAll()` wires every queue to its processor.
+ * API box). `queuesFor(role)` decides which queues a process works on, and
+ * `registerAll(queues)` wires each of them to its processor.
  *
  *   npm run worker          — separate process (needs REDIS_URL)
  *   RUN_WORKERS_IN_API=true — same process as the API (Tier 1 single server)
@@ -8,7 +9,8 @@
  */
 const env = require('../config/env');
 const logger = require('../infra/logger');
-const { QUEUES, registerWorker, enqueue } = require('../infra/queue');
+const redis = require('../infra/redis');
+const { QUEUES, registerWorker, enqueue, schedule } = require('../infra/queue');
 const { processTranscodeJob } = require('../modules/media/transcode.job');
 const { processNotifyJob } = require('../modules/notifications/notifications.service');
 const { flushCounters } = require('../modules/engagement/engagement.service');
@@ -16,6 +18,7 @@ const payments = require('../modules/payments/payments.service');
 const bookings = require('../modules/booking/booking.service');
 const ratings = require('../modules/reviews/ratings.service');
 const hubNews = require('../modules/regionHub/hubNews/newsJob');
+const heartbeat = require('./heartbeat');
 
 const MAINTENANCE_EVERY_MS = 60 * 1000;
 const HUB_NEWS_CHECK_MS = 60 * 60 * 1000; // each region refreshes only when stale
@@ -33,32 +36,54 @@ async function processCountersJob() {
   const completed = await bookings.completeFinishedTrips();
   const nudged = await ratings.nudgeFinishedTrips();
   await bookings.refreshNextDepartures();
+  await heartbeat.beat().catch(() => {}); // "the worker is alive", for /api/health/deps
   if (flushed || expired || completed || nudged) logger.debug('maintenance', { flushed, expired, completed, nudged });
 }
 
 let timer = null;
 let newsTimer = null;
 
-function registerAll() {
-  const workers = [
-    registerWorker(QUEUES.TRANSCODE, processTranscodeJob, { concurrency: 1 }),
-    registerWorker(QUEUES.NOTIFY, processNotifyJob, { concurrency: 5 }),
-    registerWorker(QUEUES.EVENTS, processEventJob),
-    registerWorker(QUEUES.COUNTERS, processCountersJob, { concurrency: 1 }),
-    registerWorker(QUEUES.HUB_NEWS, hubNews.processJob, { concurrency: 2 }),
-  ].filter(Boolean);
-  return workers;
+// Each queue, the function that handles its jobs, and how many at once.
+const PROCESSORS = {
+  [QUEUES.TRANSCODE]: { handler: processTranscodeJob, concurrency: 1 }, // FFmpeg is CPU-heavy
+  [QUEUES.NOTIFY]: { handler: processNotifyJob, concurrency: 5 },
+  [QUEUES.EVENTS]: { handler: processEventJob, concurrency: 2 },
+  [QUEUES.COUNTERS]: { handler: processCountersJob, concurrency: 1 },
+  [QUEUES.HUB_NEWS]: { handler: hubNews.processJob, concurrency: 2 },
+};
+const ALL_QUEUES = Object.keys(PROCESSORS);
+
+/**
+ * Which queues should this process work on?
+ *
+ *   role 'api'    — the web server
+ *   role 'worker' — the separate worker service (npm run worker)
+ *
+ * The one exception is transcoding without R2: raw uploads are then saved
+ * on the API server's own disk, which a separate worker machine can't read,
+ * so transcoding has to stay in the API.
+ */
+function queuesFor(role) {
+  const uploadsOnApiDisk = !env.features.storage;
+  if (role === 'api') {
+    // No Redis = no shared queue: jobs can only run where they're created.
+    if (!env.features.redis || env.workers.inApi) return ALL_QUEUES;
+    return uploadsOnApiDisk ? [QUEUES.TRANSCODE] : [];
+  }
+  return uploadsOnApiDisk ? ALL_QUEUES.filter((q) => q !== QUEUES.TRANSCODE) : ALL_QUEUES;
+}
+
+/** Start processing the given queues. Returns the BullMQ workers (empty without Redis). */
+function registerAll(queues = ALL_QUEUES) {
+  return queues
+    .map((q) => registerWorker(q, PROCESSORS[q].handler, { concurrency: PROCESSORS[q].concurrency }))
+    .filter(Boolean);
 }
 
 /** Periodic counter flush + hold expiry (repeatable job with Redis, timer without). */
 async function scheduleMaintenance() {
   if (env.features.redis) {
-    await enqueue(
-      QUEUES.COUNTERS,
-      'maintenance',
-      {},
-      { repeat: { every: MAINTENANCE_EVERY_MS }, jobId: 'maintenance' }
-    );
+    await schedule(QUEUES.COUNTERS, 'maintenance', MAINTENANCE_EVERY_MS, 'maintenance');
   } else if (!timer) {
     timer = setInterval(
       () => processCountersJob().catch((e) => logger.warn('maintenance failed', { err: e.message })),
@@ -73,8 +98,7 @@ async function scheduleMaintenance() {
 async function scheduleHubNews() {
   if (!env.features.hubNews) return;
   if (env.features.redis) {
-    const opts = { jobId: 'hub-news', attempts: 1 };
-    await enqueue(QUEUES.HUB_NEWS, 'refresh', {}, { ...opts, repeat: { every: HUB_NEWS_CHECK_MS } });
+    await schedule(QUEUES.HUB_NEWS, 'hub-news', HUB_NEWS_CHECK_MS, 'refresh', {}, { attempts: 1 });
     await enqueue(QUEUES.HUB_NEWS, 'refresh', {}, { attempts: 1, delay: HUB_NEWS_FIRST_RUN_MS });
   } else if (!newsTimer) {
     const run = () => hubNews.refreshDue().catch((e) => logger.warn('hub news failed', { err: e.message }));
@@ -84,7 +108,7 @@ async function scheduleHubNews() {
   }
 }
 
-module.exports = { registerAll, scheduleMaintenance };
+module.exports = { registerAll, queuesFor, scheduleMaintenance };
 
 // Standalone worker process.
 if (require.main === module) {
@@ -97,9 +121,14 @@ if (require.main === module) {
       process.exit(1);
     }
     await connectDB();
-    const workers = registerAll();
+    await redis.whenReady();
+    const queues = queuesFor('worker');
+    const workers = registerAll(queues);
     await scheduleMaintenance();
-    logger.info(`workers running: ${Object.values(QUEUES).join(', ')}`);
+    logger.info(`workers running: ${queues.join(', ')}`);
+    if (!queues.includes(QUEUES.TRANSCODE)) {
+      logger.warn('transcode stays in the API: R2 is not configured, so uploads are on the API disk');
+    }
     const stop = async () => {
       await Promise.all(workers.map((w) => w.close()));
       process.exit(0);
