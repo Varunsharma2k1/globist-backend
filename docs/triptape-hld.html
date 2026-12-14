@@ -490,7 +490,7 @@ tr.total td.n{font:600 16px var(--display)}
 <g class="node "><rect x="450" y="840" width="180" height="96" rx="9"/>
 <text class="t" x="462" y="861">Cloudflare R2</text>
 <text class="s" x="462" y="878">raw/ private bucket</text>
-<text class="s" x="462" y="892">media/ HLS 240–720p</text>
+<text class="s" x="462" y="892">media/ HLS 240–1080p</text>
 <text class="s" x="462" y="906">zero egress fees</text>
 <text class="tag" x="620" y="859" text-anchor="end">OBJECT</text>
 </g>
@@ -523,7 +523,7 @@ tr.total td.n{font:600 16px var(--display)}
 </g>
 <g class="node mini"><rect x="1070" y="982" width="134" height="52" rx="9"/>
 <text class="t" x="1082" y="1003">Transcode</text>
-<text class="s" x="1082" y="1020">FFmpeg → HLS</text>
+<text class="s" x="1082" y="1020">FFmpeg → 1080p + HLS</text>
 </g>
 <g class="node mini"><rect x="1212" y="982" width="128" height="52" rx="9"/>
 <text class="t" x="1224" y="1003">Notifier</text>
@@ -601,7 +601,7 @@ tr.total td.n{font:600 16px var(--display)}
         <li><b>1</b><span>App → Cloudflare → ALB → gateway. The JWT is checked and one rate-limit token is taken from Redis.</span></li>
         <li><b>2</b><span>Feed service reads the precomputed feed from Redis (<code>feed:{userId}</code> sorted set). Around 95% of reads end here, in about 5 ms.</span></li>
         <li><b>3</b><span>On a miss it rebuilds from a Postgres <em>read replica</em> (followed creators + trending in the user's region) and writes the result back with a 10-minute TTL.</span></li>
-        <li><b>4</b><span>The response carries reel metadata. The player streams HLS from the Cloudflare CDN and picks 240p–720p to suit the connection.</span></li>
+        <li><b>4</b><span>The response carries reel metadata. The player plays the sharpest version (up to 1080p MP4) from the Cloudflare CDN; HLS 240p–1080p is there for adaptive streaming.</span></li>
         <li><b>5</b><span>On a CDN miss the segment is pulled from R2 once. Segments never change, so they're cached for a year.</span></li>
         <li><b>6</b><span>The app batches views and likes every ~10 s. Engagement does <code>INCR</code> in Redis, and the counter-flush worker writes totals to Postgres each minute. A new like also opens a 10 s notification batch window (see <a href="#notif-h">Notifications at scale</a>).</span></li>
       </ol>
@@ -615,7 +615,7 @@ tr.total td.n{font:600 16px var(--display)}
         <li><b>3</b><span>The app uploads the raw video straight to R2, so the API servers stay small and cheap.</span></li>
         <li><b>4</b><span>R2 emits an ObjectCreated event (Cloudflare Queues → bus). If it's missed, the app's "upload complete" call acts as a backup.</span></li>
         <li><b>5</b><span>A transcode worker on Fargate Spot picks up the job.</span></li>
-        <li><b>6</b><span>FFmpeg writes HLS renditions (240/480/720p) and a thumbnail to the public <code>media/</code> bucket.</span></li>
+        <li><b>6</b><span>FFmpeg writes a 1080p MP4, HLS renditions (240/480/720/1080p) and a full-size thumbnail to the public <code>media/</code> bucket.</span></li>
         <li><b>7</b><span>Workers mark the reel <code>READY</code>, index it for search and push its ID into followers' feeds. Most creators use fan-out on write; creators with 10k+ followers use fan-out on read.</span></li>
       </ol>
     </article>
@@ -850,7 +850,7 @@ tr.total td.n{font:600 16px var(--display)}
     </dl></div>
     <div class="cgroup"><h4>Media</h4><dl>
       <dt>Presigned direct uploads</dt><dd>Clients upload straight to R2, so API servers never buffer 200 MB files.</dd>
-      <dt>Adaptive bitrate (HLS)</dt><dd>Three renditions, so a reel plays on 4G in Spiti as well as on Wi-Fi.</dd>
+      <dt>Adaptive bitrate (HLS)</dt><dd>Four renditions (240p–1080p), so a reel plays on 4G in Spiti as well as on Wi-Fi. The app plays the sharp 1080p MP4 by default.</dd>
       <dt>Spot workers</dt><dd>Transcode jobs can be retried, so cheap preemptible capacity is safe.</dd>
     </dl></div>
     <div class="cgroup"><h4>Security</h4><dl>

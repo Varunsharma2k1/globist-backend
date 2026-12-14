@@ -127,7 +127,7 @@ Each module can be built by a different person at the same time. Fill in the own
 1. `POST /api/media/upload-url` returns a presigned R2 PUT.
 2. The app PUTs the bytes straight to that URL.
 3. `POST /api/media/reels` creates the reel as `processing`.
-4. The `transcode` job runs FFmpeg to produce HLS at 240/480/720p plus a thumbnail. Without FFmpeg it passes the original through. The reel is then `ready`.
+4. The `transcode` job runs FFmpeg. It makes one 1080p MP4 (the file the app plays: the short side scaled to 1080, never upscaled, H.264 CRF 20 capped at 8 Mbit/s, ≤ 30 fps, HDR tone-mapped to SDR), HLS at 240/480/720/1080p, and a full-size first-frame thumbnail. Without FFmpeg (local dev) it passes the original through and logs a warning. The reel is then `ready`.
 5. The app polls `GET /api/media/reels/:id/status` until it is ready.
 6. **App side** (`features/postReel/uploadQueue.js`, `components/UploadProgressBanner.js`): tapping Post goes straight back to Home. The upload runs in a small store outside any screen, and a banner at the top shows the thumbnail and "Posting… N%" (bytes sent / total), then "Finishing up…" while transcoding, then "Your tape is posted!". On failure it shows Retry and ✕. One upload at a time; it lives in memory, so closing the app mid-upload loses it.
 

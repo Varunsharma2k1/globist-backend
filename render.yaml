@@ -71,7 +71,7 @@ services:
 
   # Background jobs, off the API box, so FFmpeg never slows down requests.
   # Same Docker image as the API, different start command. Workers have no
-  # free plan; 0.5c-512mb is the smallest (fine for 720p tapes, one at a time).
+  # free plan; 0.5c-512mb is the smallest (fine for 1080p tapes, one at a time).
   - type: worker
     name: triptape-worker
     runtime: docker

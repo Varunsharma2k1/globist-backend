@@ -205,7 +205,7 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
 <header>
   <div>
     <span class="status built">BUILT</span> <span class="status">+ ONE PROPOSAL</span>
-    <h1>Reels: watch, post, like, comment, and what's next</h1>
+    <h1>Reels: watch, post, 1080p, like, comment, and what's next</h1>
     <p class="lede">Every change to TripTape's reels in one place, with a diagram for each. The rule throughout is <strong>availability over consistency</strong>: the screen reacts instantly, the server catches up in the background, and nothing fails just because Redis, the network or a notification hiccups.</p>
   </div>
   <div class="meta">Reels design · Dec 2026<br>Part of the <a href="triptape-hld.html">TripTape HLD</a><br>Expo app · Node.js · Redis · Mongo · R2</div>
@@ -215,9 +215,10 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
   <a href="#overview-h">Overview</a>
   <a href="#watch-h">1 · Watching</a>
   <a href="#post-h">2 · Posting</a>
-  <a href="#likes-h">3 · Likes</a>
-  <a href="#comments-h">4 · Comments</a>
-  <a href="#foryou-h">5 · For You (proposal)</a>
+  <a href="#quality-h">3 · Video quality</a>
+  <a href="#likes-h">4 · Likes</a>
+  <a href="#comments-h">5 · Comments</a>
+  <a href="#foryou-h">6 · For You (proposal)</a>
 </nav>
 
 <section aria-labelledby="overview-h" style="margin-top:24px">
@@ -229,6 +230,7 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
       <tbody>
         <tr><td><strong>Watching</strong><span class="svc">useReelPlayerPool · useReelPlayback</span></td><td>Each reel starts from the beginning, with no flicker at the start, and the next ones play instantly</td><td>7 shared players, rewound on leave; textureView surface; 5 reels preloaded; on-device cache</td><td><span class="pill now">BUILT</span></td></tr>
         <tr><td><strong>Posting</strong><span class="svc">uploadQueue · UploadProgressBanner</span></td><td>Tap Post and you're back on Home; a banner shows "Posting… 42%", then "Your tape is posted!"</td><td>Background upload straight to R2 with byte progress; status polling; Retry on failure</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>Video quality</strong><span class="svc">transcode.job · useReelPlayerPool</span></td><td>Sharp reels: true 1080×1920 instead of a stretched 406×720</td><td>Original uploaded untouched; FFmpeg makes a 1080p MP4 (CRF 20, ≤ 8 Mbit/s), HLS 240–1080p and a full-size cover</td><td><span class="pill now">BUILT</span></td></tr>
         <tr><td><strong>Likes</strong><span class="svc">likeSync · counters · grouped.js</span></td><td>Heart and count change instantly and stick, even on bad network; "Riya and 9 others liked…"</td><td>Optimistic UI + merged, retried requests; Redis counters with Mongo fallback; batched notifications with push tiers</td><td><span class="pill now">BUILT</span></td></tr>
         <tr><td><strong>Comments</strong><span class="svc">useReelComments · engagement.service</span></td><td>Instagram-style: instant posting, replies, ♥ on comments, long-press delete, endless scroll</td><td>Idempotent posting with clientId; one level of replies; CommentLike rows; cursor paging; reply + grouped like notifications</td><td><span class="pill now">BUILT</span></td></tr>
         <tr><td><strong>For You order</strong></td><td>A new, personal first reel every time the tab opens</td><td>Candidates from 5 sources → filter → score → mix → session list in Redis, falling back to newest first</td><td><span class="pill later">PROPOSAL</span></td></tr>
@@ -299,7 +301,7 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
   <div class="callouts">
     <div class="callout a"><h4>Restart from 0:00</h4><p>Two places rewind: the reel itself when it stops being active (<code>useReelPlayback</code>), and the pool when a player moves from "active" to "preload". Either one alone missed some swipes.</p></div>
     <div class="callout b"><h4>No flicker at the start</h4><p>Android's default video surface can show a black frame or the last frame of the previous video. <code>surfaceType="textureView"</code> draws the video like a normal view, so the thumbnail-to-video handover is smooth.</p></div>
-    <div class="callout c"><h4>Sharper video</h4><p>Reels play as MP4 from the on-device cache. Once FFmpeg is installed on the server, the transcode job adds 240/480/720p HLS and real thumbnails.</p></div>
+    <div class="callout c"><h4>Sharp video</h4><p>New uploads play at a true 1080×1920 and preload 2.5 MB each, enough to start a sharp reel instantly. See <a href="#quality-h">Video quality</a>.</p></div>
   </div>
 </section>
 
@@ -353,7 +355,7 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
 </g>
 <g class="node "><rect x="848" y="196" width="352" height="84" rx="9"/>
 <text class="t" x="860" y="217">transcode job</text>
-<text class="s" x="860" y="234">HLS 240/480/720p + thumbnail</text>
+<text class="s" x="860" y="234">1080p MP4 + HLS + thumbnail</text>
 <text class="s" x="860" y="249">no FFmpeg → original passed through</text>
 <text class="s" x="860" y="264">then 'ready' + added to feed</text>
 <text class="tag" x="1190" y="213" text-anchor="end">QUEUE</text>
@@ -390,8 +392,139 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
   <p class="note">Limits: the upload lives in memory, so closing the app mid-upload loses it. Without FFmpeg on the server there are no thumbnails or HLS versions yet. Code: <code>src/features/postReel/uploadQueue.js</code>, <code>components/UploadProgressBanner.js</code>, <code>src/api/media.js</code>.</p>
 </section>
 
+<section aria-labelledby="quality-h">
+  <h2 id="quality-h">3 · Video quality: true 1080p</h2>
+  <p class="sub">Instagram plays reels at 1080×1920. We now do the same: keep every detail on the way in, then make one sharp file to play.</p>
+  <figure>
+  <div class="diagram">
+<svg viewBox="0 0 1640 396" role="img" aria-label="Video quality pipeline: the phone's original video is picked and uploaded with no compression. ffprobe reads its real size, rotation and whether it is HDR or 10-bit. Filters tone-map HDR to normal colours, convert to 8-bit, cap at 30 fps and never upscale. FFmpeg encodes one 1080p MP4 (short side 1080, H.264 CRF 20, up to 8 Mbit/s), which the app plays, plus an HLS ladder from 240p to 1080p and a full-size cover picture. Without FFmpeg in local dev the original is served as is.">
+<defs>
+<marker id="q-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-n" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="q-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-a" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="q-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-b" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="q-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-c" d="M0,1 L10,5 L0,9 z"/></marker>
+</defs>
+<rect class="lane" x="10" y="8" width="380" height="380" rx="14"/>
+<text class="colh" x="24" y="38">1 · ORIGINAL</text>
+<text class="cols" x="24" y="56">the phone's file, untouched</text>
+<rect class="lane alt" x="402" y="8" width="420" height="380" rx="14"/>
+<text class="colh" x="416" y="38">2 · INSPECT + CLEAN</text>
+<text class="cols" x="416" y="56">ffprobe + filters</text>
+<rect class="lane" x="834" y="8" width="380" height="380" rx="14"/>
+<text class="colh" x="848" y="38">3 · ENCODE</text>
+<text class="cols" x="848" y="56">transcode job (FFmpeg)</text>
+<rect class="lane alt" x="1226" y="8" width="404" height="380" rx="14"/>
+<text class="colh" x="1240" y="38">4 · PLAY</text>
+<text class="cols" x="1240" y="56">the app</text>
+<g class="node "><rect x="24" y="86" width="352" height="84" rx="9"/>
+<text class="t" x="36" y="107">Phone video</text>
+<text class="s" x="36" y="124">picked with no compression</text>
+<text class="s" x="36" y="139">often 4K · 60 fps · HDR 10-bit</text>
+<text class="s" x="36" y="154">up to 90 s</text>
+</g>
+<g class="node "><rect x="24" y="206" width="352" height="70" rx="9"/>
+<text class="t" x="36" y="227">R2 raw/</text>
+<text class="s" x="36" y="244">uploaded byte for byte</text>
+<text class="s" x="36" y="259">deleted after the encode</text>
+<text class="tag" x="366" y="223" text-anchor="end">R2</text>
+</g>
+<g class="node "><rect x="416" y="86" width="392" height="84" rx="9"/>
+<text class="t" x="428" y="107">ffprobe</text>
+<text class="s" x="428" y="124">real width × height after rotation</text>
+<text class="s" x="428" y="139">HDR (HLG / PQ)? 10-bit?</text>
+<text class="s" x="428" y="154">short side = the target size</text>
+</g>
+<g class="node "><rect x="416" y="206" width="392" height="100" rx="9"/>
+<text class="t" x="428" y="227">Clean up</text>
+<text class="s" x="428" y="244">HDR → normal colours (tone map)</text>
+<text class="s" x="428" y="259">8-bit 4:2:0: plays on every phone</text>
+<text class="s" x="428" y="274">at most 30 fps</text>
+<text class="s" x="428" y="289">never upscaled (720p in → 720p out)</text>
+</g>
+<g class="node hot"><rect x="848" y="86" width="352" height="100" rx="9"/>
+<text class="t" x="860" y="107">1080p MP4 = what the app plays</text>
+<text class="s" x="860" y="124">short side 1080 → 1080×1920</text>
+<text class="s" x="860" y="139">H.264 High · CRF 20 · ≤ 8 Mbit/s</text>
+<text class="s" x="860" y="154">x264 preset medium · lanczos scaling</text>
+<text class="s" x="860" y="169">+faststart: plays while downloading</text>
+</g>
+<g class="node "><rect x="848" y="206" width="352" height="84" rx="9"/>
+<text class="t" x="860" y="227">HLS ladder</text>
+<text class="s" x="860" y="244">240 · 480 · 720 · 1080p</text>
+<text class="s" x="860" y="259">made from the 1080p MP4</text>
+<text class="s" x="860" y="274">keyframe every 2 s in all of them</text>
+</g>
+<g class="node "><rect x="848" y="306" width="352" height="62" rx="9"/>
+<text class="t" x="860" y="327">Cover picture</text>
+<text class="s" x="860" y="344">first frame · same size · JPEG q 2</text>
+</g>
+<g class="node "><rect x="1240" y="86" width="376" height="100" rx="9"/>
+<text class="t" x="1252" y="107">Reel on screen</text>
+<text class="s" x="1252" y="124">plays the 1080p MP4 (mediaUrl)</text>
+<text class="s" x="1252" y="139">10 s buffer (≤ 8 MB)</text>
+<text class="s" x="1252" y="154">next 5 preload 2.5 MB each</text>
+<text class="s" x="1252" y="169">cover shown until frame 1 draws</text>
+</g>
+<g class="node "><rect x="1240" y="216" width="376" height="70" rx="9"/>
+<text class="t" x="1252" y="237">On-device cache</text>
+<text class="s" x="1252" y="254">watch again or swipe back</text>
+<text class="s" x="1252" y="269">= no download</text>
+</g>
+<g class="node warn"><rect x="1240" y="306" width="376" height="62" rx="9"/>
+<text class="t" x="1252" y="327">No FFmpeg (local dev)?</text>
+<text class="s" x="1252" y="344">original served as is + a warning</text>
+</g>
+<path class="halo" d="M200,170 L200,206"/>
+<path class="ln ln-n" d="M200,170 L200,206" marker-end="url(#q-n)"/>
+<path class="halo" d="M376,241 L396,241 L396,128 L416,128"/>
+<path class="ln ln-n" d="M376,241 L396,241 L396,128 L416,128" marker-end="url(#q-n)"/>
+<path class="halo" d="M612,170 L612,206"/>
+<path class="ln ln-n" d="M612,170 L612,206" marker-end="url(#q-n)"/>
+<path class="halo" d="M808,256 L828,256 L828,136 L848,136"/>
+<path class="ln ln-n" d="M808,256 L828,256 L828,136 L848,136" marker-end="url(#q-n)"/>
+<path class="halo" d="M1024,186 L1024,206"/>
+<path class="ln ln-n" d="M1024,186 L1024,206" marker-end="url(#q-n)"/>
+<path class="halo" d="M1024,290 L1024,306"/>
+<path class="ln ln-n" d="M1024,290 L1024,306" marker-end="url(#q-n)"/>
+<path class="halo" d="M1200,136 L1240,136"/>
+<path class="ln ln-c" d="M1200,136 L1240,136" marker-end="url(#q-c)"/>
+<text class="lbl lbl-c" x="1220" y="128" text-anchor="middle">mediaUrl</text>
+<path class="halo" d="M1428,186 L1428,216"/>
+<path class="ln ln-c" d="M1428,186 L1428,216" marker-end="url(#q-c)"/>
+</svg>
+  </div>
+  <figcaption>"1080p" means the <em>short</em> side is 1080 pixels, so a vertical reel is 1080×1920. The app plays the single 1080p MP4: short reels start faster from one file than from an HLS playlist, and never flicker between qualities.</figcaption>
+  </figure>
+  <div class="two" style="margin-top:16px">
+    <div class="tbl">
+      <table>
+        <thead><tr><th>Version</th><th>Vertical size</th><th class="n">Max bitrate</th><th>Used for</th></tr></thead>
+        <tbody>
+          <tr><td><strong>1080p MP4</strong></td><td>1080×1920</td><td class="n">8 Mbit/s</td><td>What the app plays</td></tr>
+          <tr><td>1080p HLS</td><td>1080×1920</td><td class="n">8 Mbit/s</td><td>Adaptive streaming (same pixels, cut into 4 s pieces)</td></tr>
+          <tr><td>720p HLS</td><td>720×1280</td><td class="n">4.5 Mbit/s</td><td>Adaptive streaming on slower networks</td></tr>
+          <tr><td>480p HLS</td><td>480×854</td><td class="n">2 Mbit/s</td><td>Adaptive streaming on 3G-like networks</td></tr>
+          <tr><td>240p HLS</td><td>240×426</td><td class="n">0.5 Mbit/s</td><td>Last resort</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ol class="steps">
+      <li><div><strong>CRF 20, not a fixed bitrate</strong><span>CRF asks for a constant <em>quality</em>. Calm shots (a sunset) use few bits; busy shots (waves, leaves, crowds, fast pans) get more, up to the cap. A fixed bitrate wastes bits on calm shots and smears busy ones.</span></div></li>
+      <li><div><strong>Why the cap is 8 Mbit/s</strong><span>Busy travel footage is the hardest thing to encode. A low cap is what turns water and foliage into blocks. Most reels average well under the cap.</span></div></li>
+      <li><div><strong>Why at most 30 fps</strong><span>60 fps splits the same bits over twice the frames, so each frame gets blurrier. Short-video apps play reels at 30.</span></div></li>
+      <li><div><strong>Why HDR is converted</strong><span>iPhone/Pixel/Samsung "HDR video" is 10-bit. Budget Android phones can't decode it at all, and the rest show washed-out colours unless it's tone-mapped to normal SDR.</span></div></li>
+    </ol>
+  </div>
+  <div class="callouts">
+    <div class="callout a"><h4>Before: "720p" was 406×720</h4><p>The old encoder scaled the <em>long</em> side to 720, so a vertical reel came out 406 pixels wide (some only 270), at 2.5 Mbit/s. On a 1080×2400 screen that's stretched ~2.7×: the pixelation users saw.</p></div>
+    <div class="callout b"><h4>Old reels can't be upgraded</h4><p>Their originals were deleted after encoding, and re-encoding a 406×720 file can't add detail back. Re-uploading the video is the only fix for those reels.</p></div>
+    <div class="callout c"><h4>Nothing lost on the way in</h4><p>The picker no longer passes <code>quality: 0.8</code> (it only ever applied to photos, but suggested compression). The original goes to R2 byte for byte, so the encoder starts from every pixel the phone recorded.</p></div>
+  </div>
+  <p class="note">Cost of sharper video: ~20–30% bigger files than before (CRF 21 → 20, higher caps). The worker (0.5 CPU, 512 MB) handles 1080p one reel at a time; a 4K upload peaks at ~310 MB of memory. Code: <code>src/modules/media/transcode.job.js</code>; app: <code>features/reels/hooks/useReelPlayerPool.js</code>, <code>features/postReel/hooks/usePostReelForm.js</code>.</p>
+</section>
+
 <section aria-labelledby="likes-h">
-  <h2 id="likes-h">3 · Likes: instant on screen, correct eventually</h2>
+  <h2 id="likes-h">4 · Likes: instant on screen, correct eventually</h2>
   <p class="sub">The like count shown can be a few seconds behind for other people. The person who tapped always sees their own like right away.</p>
   <div class="bar"><div class="legend" style="margin-left:0">
   <span><i class="sw"></i>normal path</span>
@@ -514,7 +647,7 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
 </section>
 
 <section aria-labelledby="comments-h">
-  <h2 id="comments-h">4 · Comments: Instagram-style threads</h2>
+  <h2 id="comments-h">5 · Comments: Instagram-style threads</h2>
   <p class="sub">Post, reply, like and delete, all instant on screen, all safe to retry.</p>
   <figure>
   <div class="diagram">
@@ -646,7 +779,7 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
 
 <div class="part" id="foryou">
   <span class="status">PROPOSAL · NOT BUILT YET</span>
-  <h2 id="foryou-h">5 · For You: a new reel every time the tab opens</h2>
+  <h2 id="foryou-h">6 · For You: a new reel every time the tab opens</h2>
   <p class="sub">How TripTape should pick reels when someone opens the Reels tab: personal, different on every visit, and steering people toward trips they'd book. It reuses Redis, Mongo, the worker and the engagement batch. If the recommender fails, the tab still shows reels.</p>
 </div>
 
