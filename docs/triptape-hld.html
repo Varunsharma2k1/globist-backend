@@ -189,7 +189,7 @@ tr.total td.n{font:600 16px var(--display)}
     <h1>TripTape system architecture</h1>
     <p class="lede">High-level design for a travel app where short reels drive trip bookings. It can run for about <strong>$23 a month</strong> for the first 1k users and grows to a million monthly users by adding capacity, not by rewriting. Click a flow to follow one request through the system.</p>
   </div>
-  <div class="meta">HLD v1.1 · Dec 2026<br>AWS ap-south-1 (Mumbai) + Cloudflare<br>Node.js · PostgreSQL · Redis · R2</div>
+  <div class="meta">HLD v1.2 · Dec 2026<br>AWS ap-south-1 (Mumbai) + Cloudflare<br>Node.js · PostgreSQL · Redis · R2</div>
 </header>
 
 <figure id="fig" data-flow="all">
@@ -297,7 +297,7 @@ tr.total td.n{font:600 16px var(--display)}
 <path class="halo" d="M450,888 L408,888"/>
 <path class="ln ln-a" d="M450,888 L408,888" marker-end="url(#m-a)"/>
 </g>
-<text class="f f-a lbl lbl-a" x="166" y="878" text-anchor="middle">HLS · ABR</text>
+<text class="f f-a lbl lbl-a" x="166" y="878" text-anchor="middle">1080p MP4 · HLS</text>
 <g class="f f-b">
 <path class="halo" d="M938,288 L1072,288"/>
 <path class="ln ln-b" d="M938,288 L1072,288" marker-end="url(#m-b)"/>
@@ -319,7 +319,7 @@ tr.total td.n{font:600 16px var(--display)}
 <path class="halo" d="M1137,1034 L1137,1086 L540,1086 L540,936"/>
 <path class="ln ln-b" d="M1137,1034 L1137,1086 L540,1086 L540,936" marker-end="url(#m-b)"/>
 </g>
-<text class="f f-b lbl lbl-b" x="840" y="1078" text-anchor="middle">HLS renditions + thumbnail → media/</text>
+<text class="f f-b lbl lbl-b" x="840" y="1078" text-anchor="middle">1080p MP4 + HLS + thumbnail → media/</text>
 <g class="f f-b">
 <path class="halo" d="M1205,826 L1205,616"/>
 <path class="ln ln-b" d="M1205,826 L1205,616" marker-end="url(#m-b)"/>
@@ -375,8 +375,8 @@ tr.total td.n{font:600 16px var(--display)}
 <g class="node "><rect x="24" y="300" width="162" height="96" rx="9"/>
 <text class="t" x="36" y="321">TripTape app</text>
 <text class="s" x="36" y="338">React Native (Expo)</text>
-<text class="s" x="36" y="352">HLS player · prefetch</text>
-<text class="s" x="36" y="366">React Query cache</text>
+<text class="s" x="36" y="352">player pool · warm-up</text>
+<text class="s" x="36" y="366">256 MB video cache</text>
 <text class="tag" x="176" y="319" text-anchor="end">L1</text>
 </g>
 <g class="node "><rect x="232" y="300" width="176" height="96" rx="9"/>
@@ -482,9 +482,10 @@ tr.total td.n{font:600 16px var(--display)}
 </g>
 <g class="node "><rect x="232" y="840" width="176" height="96" rx="9"/>
 <text class="t" x="244" y="861">Cloudflare CDN</text>
-<text class="s" x="244" y="878">HLS segments</text>
+<text class="s" x="244" y="878">1080p MP4 · HLS</text>
 <text class="s" x="244" y="892">thumbnails · images</text>
 <text class="s" x="244" y="906">immutable · 1-yr TTL</text>
+<text class="s" x="244" y="920">custom domain only</text>
 <text class="tag" x="398" y="859" text-anchor="end">L2</text>
 </g>
 <g class="node "><rect x="450" y="840" width="180" height="96" rx="9"/>
@@ -601,8 +602,8 @@ tr.total td.n{font:600 16px var(--display)}
         <li><b>1</b><span>App → Cloudflare → ALB → gateway. The JWT is checked and one rate-limit token is taken from Redis.</span></li>
         <li><b>2</b><span>Feed service reads the precomputed feed from Redis (<code>feed:{userId}</code> sorted set). Around 95% of reads end here, in about 5 ms.</span></li>
         <li><b>3</b><span>On a miss it rebuilds from a Postgres <em>read replica</em> (followed creators + trending in the user's region) and writes the result back with a 10-minute TTL.</span></li>
-        <li><b>4</b><span>The response carries reel metadata. The player plays the sharpest version (up to 1080p MP4) from the Cloudflare CDN; HLS 240p–1080p is there for adaptive streaming.</span></li>
-        <li><b>5</b><span>On a CDN miss the segment is pulled from R2 once. Segments never change, so they're cached for a year.</span></li>
+        <li><b>4</b><span>The response carries reel metadata. The player plays the sharpest version (up to 1080p MP4) from the Cloudflare CDN, and preloads the first ~2 s of the next 5 reels; HLS 240p–1080p is there for adaptive streaming. For the first page this already happened in the background: 1.5 s after the app opens it <em>warms up</em> page 1 and reel 1, so the tab opens with no spinner and reel 1 plays at once.</span></li>
+        <li><b>5</b><span>On a CDN miss the file is pulled from R2 once. Files never change, so they're cached for a year. This needs a custom domain on the R2 bucket: <code>r2.dev</code> links are never cached (~0.7 s to first byte) and are rate-limited.</span></li>
         <li><b>6</b><span>The app batches views and likes every ~10 s. Engagement does <code>INCR</code> in Redis, and the counter-flush worker writes totals to Postgres each minute. A new like also opens a 10 s notification batch window (see <a href="#notif-h">Notifications at scale</a>).</span></li>
       </ol>
     </article>
@@ -851,6 +852,7 @@ tr.total td.n{font:600 16px var(--display)}
     <div class="cgroup"><h4>Media</h4><dl>
       <dt>Presigned direct uploads</dt><dd>Clients upload straight to R2, so API servers never buffer 200 MB files.</dd>
       <dt>Adaptive bitrate (HLS)</dt><dd>Four renditions (240p–1080p), so a reel plays on 4G in Spiti as well as on Wi-Fi. The app plays the sharp 1080p MP4 by default.</dd>
+      <dt>Warm-up + preloading</dt><dd>The app fetches the first page and starts reel 1 before the Reels tab is opened, and always keeps the next 5 reels' first seconds ready, so playback starts instantly.</dd>
       <dt>Spot workers</dt><dd>Transcode jobs can be retried, so cheap preemptible capacity is safe.</dd>
     </dl></div>
     <div class="cgroup"><h4>Security</h4><dl>

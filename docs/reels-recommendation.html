@@ -214,6 +214,7 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
 <nav class="toc" aria-label="On this page">
   <a href="#overview-h">Overview</a>
   <a href="#watch-h">1 · Watching</a>
+  <a href="#speed-h">Speed</a>
   <a href="#post-h">2 · Posting</a>
   <a href="#quality-h">3 · Video quality</a>
   <a href="#likes-h">4 · Likes</a>
@@ -302,6 +303,32 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
     <div class="callout a"><h4>Restart from 0:00</h4><p>Two places rewind: the reel itself when it stops being active (<code>useReelPlayback</code>), and the pool when a player moves from "active" to "preload". Either one alone missed some swipes.</p></div>
     <div class="callout b"><h4>No flicker at the start</h4><p>Android's default video surface can show a black frame or the last frame of the previous video. <code>surfaceType="textureView"</code> draws the video like a normal view, so the thumbnail-to-video handover is smooth.</p></div>
     <div class="callout c"><h4>Sharp video</h4><p>New uploads play at a true 1080×1920 and preload 2.5 MB each, enough to start a sharp reel instantly. See <a href="#quality-h">Video quality</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="speed-h">
+  <h2 id="speed-h">Speed: what makes reels start fast</h2>
+  <p class="sub">Every step from tapping the Tapes tab to the first frame, and what removes the wait at each one.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Step</th><th>What we do</th><th>Effect</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Warm-up before the tab opens</strong><span class="svc">reels/reelsWarmup.js</span></td><td>1.5 s after the app opens (once Home has settled): fetch feed page 1, the first 3 covers, and a paused player for reel 1 that downloads its first ~2 s. The tab adopts them. Expires after 5 min; Data Saver skips the video.</td><td>No spinner, and the first reel plays the moment the tab opens. Costs ~7 KB + ≤ 2.5 MB per app open.</td><td><span class="pill now">NEW</span></td></tr>
+        <tr><td><strong>Feed page</strong><span class="svc">feed:index + reel cards in Redis</span></td><td>Pages come from Redis; a guest's page needs 0 Mongo queries</td><td>~1 ms on the server when warm (~190 ms the first time), 7 KB</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>Next reels</strong><span class="svc">useReelPlayerPool</span></td><td>5 reels ahead preload their first ~2 s; 1 behind is kept</td><td>Swiping starts the next reel instantly</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>Cover first</strong><span class="svc">ReelPoster</span></td><td>The first-frame cover sits on top until the video draws, and is prefetched</td><td>Never a black screen while loading</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>One MP4 with the index up front</strong><span class="svc">transcode +faststart</span></td><td>One file instead of an HLS playlist; plays while it downloads</td><td>Saves the playlist round trips at start</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>On-device cache</strong><span class="svc">videoCache.js · 256 MB</span></td><td>Every byte downloaded is kept on the phone</td><td>Swipe back or watch again: no download</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>Players survive tab switches</strong></td><td>Leaving the tab pauses, doesn't destroy</td><td>Coming back is instant</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>Next page early</strong></td><td>The next 10 reels load when 3 are left</td><td>No wait at the end of a page</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>Video served from a CDN edge</strong><span class="svc">R2 custom domain</span></td><td>Serve media from a custom domain on the R2 bucket, so Cloudflare caches it near the user. Then set the media base URL to it.</td><td>First byte ~0.7 s → ~0.05 s for cached videos. <code>r2.dev</code> links are never cached and are rate-limited (not meant for production).</td><td><span class="pill later">TO DO · DASHBOARD</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callouts">
+    <div class="callout a"><h4>Before: ~1.5 s to the first frame</h4><p>Open tab → fetch the feed (~0.2 s) → create the player → wait ~0.7 s for R2's first byte → download ~1 s of video. The spinner, then the cover, then the video.</p></div>
+    <div class="callout b"><h4>After: ~0 s if the tab opens after the warm-up</h4><p>The page and ~2 s of reel 1 are already on the phone, so the list renders at once and the video plays from memory. Opened sooner than that, the tab waits for the warm-up's request instead of sending a second one.</p></div>
+    <div class="callout c"><h4>Still slow: the first byte of each new video</h4><p>Preloading hides it for the next 5 reels, but a fast scroller or a cold start still feels the 0.7 s from <code>r2.dev</code>. A custom domain with caching is the biggest remaining win, and it needs no code change.</p></div>
   </div>
 </section>
 
