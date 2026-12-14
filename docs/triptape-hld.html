@@ -592,7 +592,7 @@ tr.total td.n{font:600 16px var(--display)}
 
 <section aria-labelledby="flows-h">
   <h2 id="flows-h">The three request flows</h2>
-  <p class="sub">The numbers match the badges in the diagram.</p>
+  <p class="sub">The numbers match the badges in the diagram. All reels changes (watching, posting, likes, comments) with diagrams, plus the proposed "For You" order: see <a href="reels-recommendation.html">Reels</a>.</p>
   <div class="flows">
     <article class="flowcard a">
       <h3>A · Watch the reel feed</h3>
@@ -741,7 +741,7 @@ tr.total td.n{font:600 16px var(--display)}
 <text class="lbl" x="1149" y="121" text-anchor="middle">read</text>
 </svg>
   </div>
-  <figcaption>Each like/follow costs one Redis call on the request. The first event in a window schedules a job; every other event in that window is absorbed. The job reads the truth at that moment (the live like count, the newest people), so nothing is lost when the window closes. Follows are grouped per day, likes per tape. Comments stay one row each, as on Instagram.</figcaption>
+  <figcaption>Each like/follow costs one Redis call on the request. The first event in a window schedules a job; every other event in that window is absorbed. The job reads the truth at that moment (the live like count, the newest people), so nothing is lost when the window closes. Follows are grouped per day, likes per tape, comment likes per comment. Comments and replies stay one row each, as on Instagram.</figcaption>
   </figure>
   <div class="callouts">
     <div class="callout a"><h4>Before: 10,000 likes in a minute</h4><p>10,000 inbox rows, 10,000 pushes to one phone, and ~30,000 extra database queries on the like requests (row, name lookup, milestone check).</p></div>
@@ -749,6 +749,7 @@ tr.total td.n{font:600 16px var(--display)}
     <div class="callout c"><h4>Why it stays correct enough</h4><p>The row's count is read from the live counters, not added up, so lost or repeated events can't drift it. A unique index (user, groupKey) keeps one row per group, and the atomic tier update stops double pushes.</p></div>
   </div>
   <p class="note">Tuning: <code>NOTIFY_BATCH_MS</code> sets the window (default 10 s). Without <code>REDIS_URL</code> the windows live in one server's memory, so set Redis before running more than one API instance. Code: <code>src/modules/notifications/grouped.js</code>.</p>
+  <p class="note">Comments follow the same rule. The app shows a comment the moment you send it and retries in the background with the same <code>clientId</code>; a unique index <code>(user, clientId)</code> turns repeats into no-ops. Replies are one level deep, comment likes are one row per person, and lists page by cursor so new comments never shift a page.</p>
 </section>
 
 <section aria-labelledby="store-h">

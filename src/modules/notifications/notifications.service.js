@@ -47,6 +47,7 @@ const Reel = require('../reels/reel.model');
 const PUSH_TEXT = {
   like: (name, _text, place) => `${name} liked your tape${place} ❤️`,
   comment: (name, text) => `${name} on your tape: “${text}”`,
+  comment_reply: (name, text) => `${name} replied to your comment: “${text}”`,
   follow: (name) => `${name} started following your travels`,
   booking: (_name, text) => `You're going! ${text} is booked 🎒`,
   milestone: (_name, text) => text,

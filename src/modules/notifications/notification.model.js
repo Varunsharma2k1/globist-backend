@@ -10,6 +10,8 @@ const notificationSchema = new mongoose.Schema(
       enum: [
         'like',
         'comment',
+        'comment_reply', // someone replied to your comment
+        'comment_like', // grouped: "Riya and 3 others liked your comment"
         'follow',
         'booking',
         'milestone',

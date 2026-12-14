@@ -42,6 +42,8 @@ const User = require('../users/user.model');
 const Reel = require('../reels/reel.model');
 const Like = require('../reels/like.model');
 const Follow = require('../users/follow.model');
+const Comment = require('../reels/comment.model');
+const CommentLike = require('../reels/commentLike.model');
 const counters = require('../reels/counters');
 const { celebrateLike, TRENDING } = require('./notifications.service');
 
@@ -116,6 +118,27 @@ const KINDS = {
     pushText: (_group, name, count) => `${whoText(name, count)} started following your travels`,
     fields: () => ({}),
   },
+
+  // Likes on one comment: "Riya and 3 others liked your comment: “…”".
+  comment_like: {
+    groupKey: ({ comment }) => `clike:${comment}`,
+    async read({ user, comment }) {
+      const [doc, latest] = await Promise.all([
+        Comment.findById(comment).select('likes text').lean(),
+        CommentLike.find({ comment, user: { $ne: user } }) // index: comment+createdAt
+          .sort({ createdAt: -1 })
+          .limit(ACTORS_SHOWN)
+          .select('user')
+          .lean(),
+      ]);
+      if (!doc) return { count: 0, actors: [] }; // comment deleted meanwhile
+      const ownLike = await CommentLike.exists({ comment, user });
+      const count = Math.max(0, (doc.likes || 0) - (ownLike ? 1 : 0));
+      return { count, actors: latest.map((l) => l.user), text: (doc.text || '').slice(0, 120) };
+    },
+    pushText: (_group, name, count) => `${whoText(name, count)} liked your comment`,
+    fields: ({ reel }, state) => ({ reel, text: state.text }),
+  },
 };
 
 const windowKey = (type, group) => `notif:window:${group.user}:${KINDS[type].groupKey(group)}`;
@@ -124,14 +147,16 @@ const windowKey = (type, group) => `notif:window:${group.user}:${KINDS[type].gro
  * Called on the hot path (inside the like/follow request). Cheap and never
  * throws: one Redis SET NX, plus one enqueue for the first event of a window.
  *
- * @param {'like'|'follow'} type
- * @param {Object} event - like: { user (tape owner), actor, reel }; follow: { user, actor }
+ * @param {'like'|'follow'|'comment_like'} type
+ * @param {Object} event - like: { user (tape owner), actor, reel }; follow: { user, actor };
+ *   comment_like: { user (comment author), actor, comment, reel }
  */
-async function groupEvent(type, { user, actor, reel }) {
+async function groupEvent(type, { user, actor, reel, comment }) {
   try {
     if (!user || (actor && String(actor) === String(user))) return; // never for your own actions
     const group = { type, user: String(user) };
-    if (type === 'like') group.reel = String(reel);
+    if (type === 'like' || type === 'comment_like') group.reel = String(reel);
+    if (type === 'comment_like') group.comment = String(comment);
     if (type === 'follow') group.day = new Date().toISOString().slice(0, 10); // UTC day
 
     const opened = await cache.setNx(windowKey(type, group), 1, WINDOW_TTL_SEC);
@@ -173,7 +198,8 @@ async function processGroupJob({ data: group }) {
   // one (and gets its own job) instead of being missed.
   await cache.del(windowKey(group.type, group));
 
-  const { count, actors } = await kind.read(group);
+  const state = await kind.read(group);
+  const { count, actors } = state;
   if (count < 1 || !actors.length) return; // e.g. everyone unliked again
 
   const row = await upsertRow(
@@ -186,7 +212,7 @@ async function processGroupJob({ data: group }) {
         actor: actors[0], // newest person, for screens that show a single name
         read: false, // new activity → unread again, back to the top
         lastActivityAt: new Date(),
-        ...kind.fields(group),
+        ...kind.fields(group, state),
       },
     }
   );

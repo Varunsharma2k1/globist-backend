@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TripTape · Reels</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Same design system as triptape-hld.html. */
+:root{
+  --bg:#EEF1F4; --surface:#FFFFFF; --lane:#E6EAEE; --lane-alt:#EBEEF1;
+  --ink:#14202C; --muted:#5A6878; --line:#C3CCD5; --line-strong:#8E9BA8;
+  --a:#D9482B; --b:#B7770F; --c:#0B8584;
+  --display:"Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body:"IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --mono:"IBM Plex Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0D131A; --surface:#151E28; --lane:#111921; --lane-alt:#131C25;
+    --ink:#E4EBF2; --muted:#93A3B4; --line:#2A3846; --line-strong:#4D6072;
+    --a:#FF7A5C; --b:#F0B43C; --c:#2CC7B9; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0D131A; --surface:#151E28; --lane:#111921; --lane-alt:#131C25;
+  --ink:#E4EBF2; --muted:#93A3B4; --line:#2A3846; --line-strong:#4D6072;
+  --a:#FF7A5C; --b:#F0B43C; --c:#2CC7B9; color-scheme: dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 var(--body);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1680px;margin:0 auto;padding:32px clamp(16px,3vw,40px) 64px}
+header{display:grid;grid-template-columns:1fr auto;gap:24px;align-items:end;margin-bottom:22px}
+h1{font:700 clamp(28px,3.4vw,44px)/1.05 var(--display);letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lede{margin:0;color:var(--muted);max-width:72ch}
+.meta{font:12px/1.6 var(--mono);color:var(--muted);text-align:right}
+h2{font:700 22px/1.2 var(--display);letter-spacing:-.01em;margin:0 0 6px;text-wrap:balance}
+.sub{color:var(--muted);margin:0 0 18px;max-width:80ch}
+section{margin-top:44px}
+code,.mono{font-family:var(--mono);font-size:.86em}
+
+/* toolbar */
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+.bar button{font:500 13px var(--body);color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:7px 14px 7px 10px;cursor:pointer;display:inline-flex;gap:8px;align-items:center}
+.bar button:hover{border-color:var(--line-strong)}
+.bar button[aria-pressed="true"]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.bar button:focus-visible,.tabs button:focus-visible{outline:2px solid var(--c);outline-offset:2px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--line-strong)}
+.dot.a{background:var(--a)}.dot.b{background:var(--b)}.dot.c{background:var(--c)}
+.legend{margin-left:auto;display:flex;gap:16px;flex-wrap:wrap;font:12px var(--mono);color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:22px;height:0;border-top:2px solid var(--line-strong)}
+.sw.d{border-top-style:dashed}
+
+/* diagram */
+figure{margin:0}
+.diagram{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:10px;overflow-x:auto}
+.diagram svg{display:block;width:100%;min-width:1180px;height:auto}
+figcaption{font-size:13px;color:var(--muted);margin-top:10px;max-width:110ch}
+svg .lane{fill:var(--lane)} svg .lane.alt{fill:var(--lane-alt)}
+svg .colh{font:600 12px var(--mono);letter-spacing:.12em;fill:var(--ink)}
+svg .cols{font:11px var(--mono);fill:var(--muted)}
+svg .grp{font:500 9.5px var(--mono);letter-spacing:.06em;fill:var(--muted)}
+svg .box-group{fill:none;stroke:var(--line-strong);stroke-width:1;stroke-dasharray:4 4}
+svg .tier{stroke:var(--line-strong);stroke-width:1;stroke-dasharray:2 5}
+svg .tierl{font:10.5px var(--mono);fill:var(--muted)}
+svg .node rect, svg .node path{fill:var(--surface);stroke:var(--line-strong);stroke-width:1.2}
+svg .node path.cap{fill:none}
+svg .node.ext rect{stroke-dasharray:5 3}
+svg .node.later rect, svg .node.later path{stroke-dasharray:5 4}
+svg .node .t{font:600 13px var(--body);fill:var(--ink)}
+svg .node.mini .t{font-size:12px}
+svg .node.mini .s{font-size:10px}
+svg .node .s{font:11px var(--mono);fill:var(--muted)}
+svg .s{font:11px var(--mono);fill:var(--muted)}
+svg .tag{font:500 9px var(--mono);letter-spacing:.08em;fill:var(--muted)}
+svg .halo{fill:none;stroke:var(--surface);stroke-width:7;stroke-linejoin:round}
+svg .ln{fill:none;stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round}
+svg .ln-n{stroke:var(--line-strong);stroke-width:1.8}
+svg .ln-a{stroke:var(--a)} svg .ln-b{stroke:var(--b)} svg .ln-c{stroke:var(--c)}
+svg .mk-n{fill:var(--line-strong)} svg .mk-a{fill:var(--a)} svg .mk-b{fill:var(--b)} svg .mk-c{fill:var(--c)}
+svg .lbl{font:500 10.5px var(--mono);fill:var(--muted);paint-order:stroke;stroke:var(--surface);stroke-width:4px}
+svg .lbl-a{fill:var(--a)} svg .lbl-b{fill:var(--b)} svg .lbl-c{fill:var(--c)}
+svg .badge circle{stroke:var(--surface);stroke-width:2}
+svg .b-a circle{fill:var(--a)} svg .b-b circle{fill:var(--b)} svg .b-c circle{fill:var(--c)}
+svg .badge text{font:700 10.5px var(--body);fill:#fff}
+:root[data-theme="dark"] svg .badge text{fill:#0D131A}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) svg .badge text{fill:#0D131A}}
+svg .f,svg .nl{transition:opacity .2s}
+figure[data-flow="a"] svg .f:not(.f-a), figure[data-flow="b"] svg .f:not(.f-b), figure[data-flow="c"] svg .f:not(.f-c){opacity:.08}
+figure[data-flow="a"] svg .nl, figure[data-flow="b"] svg .nl, figure[data-flow="c"] svg .nl{opacity:.45}
+@media (prefers-reduced-motion: reduce){svg .f,svg .nl{transition:none}}
+
+/* flows */
+.flows{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.flowcard{background:var(--surface);border:1px solid var(--line);border-top:4px solid var(--k);border-radius:12px;padding:18px 20px;transition:opacity .2s}
+.flowcard.a{--k:var(--a)}.flowcard.b{--k:var(--b)}.flowcard.c{--k:var(--c)}
+.flowcard h3{font:700 17px var(--display);margin:0 0 2px}
+.flowcard .route{font:12px var(--mono);color:var(--muted);margin:0 0 12px}
+.flowcard ol{list-style:none;margin:0;padding:0;display:grid;gap:9px}
+.flowcard li{display:grid;grid-template-columns:24px 1fr;gap:10px;font-size:14px;line-height:1.45}
+.flowcard li b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--k);color:var(--surface);font:700 11px var(--body);margin-top:1px}
+body[data-flow="a"] .flowcard:not(.a), body[data-flow="b"] .flowcard:not(.b), body[data-flow="c"] .flowcard:not(.c){opacity:.4}
+
+/* tables */
+.tbl{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);background:var(--lane)}
+tr:last-child td{border-bottom:0}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td .svc{display:block;font:12px var(--mono);color:var(--muted)}
+tr.total td{font-weight:600;background:var(--lane);font-size:15px}
+tr.total td.n{font:600 16px var(--display)}
+.pill{display:inline-block;font:500 10.5px var(--mono);letter-spacing:.05em;padding:2px 8px;border-radius:999px;border:1px solid var(--line-strong);color:var(--muted);white-space:nowrap}
+.pill.now{border-color:var(--c);color:var(--c)}
+.pill.later{border-style:dashed}
+
+/* caching strip */
+.layers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.layer{padding:16px 18px;border-right:1px solid var(--line)}
+.layer:last-child{border-right:0}
+.layer .k{font:600 11px var(--mono);letter-spacing:.1em;color:var(--muted)}
+.layer h4{font:700 16px var(--display);margin:4px 0 6px}
+.layer p{margin:0;font-size:13.5px;color:var(--muted)}
+.layer .hit{font:500 12px var(--mono);color:var(--ink);margin-top:8px}
+
+/* cost */
+.stages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.stage{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.stage .k{font:600 11px var(--mono);letter-spacing:.1em;color:var(--muted)}
+.stage .big{font:700 34px/1.1 var(--display);letter-spacing:-.02em;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+.stage .inr{font:13px var(--mono);color:var(--muted)}
+.stage ul{margin:10px 0 0;padding-left:18px;font-size:13.5px;color:var(--muted)}
+.callouts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px}
+.callout{border-left:3px solid var(--k,var(--line-strong));background:var(--surface);border-radius:0 10px 10px 0;padding:14px 16px;font-size:14px}
+.callout.a{--k:var(--a)}.callout.b{--k:var(--b)}.callout.c{--k:var(--c)}
+.callout h4{margin:0 0 4px;font:700 15px var(--display)}
+.callout p{margin:0;color:var(--muted)}
+.note{font-size:12.5px;color:var(--muted);margin-top:10px;max-width:110ch}
+
+/* concepts */
+.concepts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.cgroup{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.cgroup h4{font:600 11px var(--mono);letter-spacing:.1em;color:var(--muted);margin:0 0 10px;text-transform:uppercase}
+.cgroup dl{margin:0;display:grid;gap:8px}
+.cgroup dt{font-weight:600;font-size:14px}
+.cgroup dd{margin:0;font-size:13.5px;color:var(--muted)}
+
+.two{display:grid;grid-template-columns:1.2fr 1fr;gap:16px}
+.steps{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:0;list-style:none;counter-reset:s;display:grid;gap:12px}
+.steps li{counter-increment:s;display:grid;grid-template-columns:30px 1fr;gap:10px;font-size:14px}
+.steps li::before{content:counter(s,decimal-leading-zero);font:600 12px var(--mono);color:var(--c);padding-top:2px}
+.steps li strong{display:block}
+.steps li span{color:var(--muted)}
+
+.tiers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.tier{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.tier .k{font:600 11px var(--mono);letter-spacing:.1em;color:var(--muted)}
+.tier .big{font:700 32px/1.1 var(--display);letter-spacing:-.02em;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+.tier .big span{font-size:15px;color:var(--muted)}
+.tier .inr{font:12.5px var(--mono);color:var(--muted)}
+.tier dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:12px 0 0;font-size:13.5px}
+.tier dt{color:var(--muted)} .tier dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.mintbl td .amt{display:block;font:600 15px var(--display);font-variant-numeric:tabular-nums}
+.mintbl tr.total td .amt{font-size:18px}
+.mintbl tr.cap td{background:var(--lane);font-size:13.5px}
+@media (max-width:1000px){
+  .tiers{grid-template-columns:1fr 1fr}
+  .flows,.stages,.callouts,.concepts,.two{grid-template-columns:1fr}
+  .layers{grid-template-columns:1fr 1fr}
+  .layer:nth-child(2){border-right:0}
+  .layer:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  header{grid-template-columns:1fr}.meta{text-align:left}
+  .legend{margin-left:0}
+}
+@media (max-width:480px){.tiers{grid-template-columns:1fr}.layers{grid-template-columns:1fr}.layer{border-right:0;border-bottom:1px solid var(--line)}}
+
+/* this page */
+.status{display:inline-block;font:600 11px var(--mono);letter-spacing:.1em;padding:3px 10px;border-radius:999px;border:1px dashed var(--b);color:var(--b);margin-bottom:12px}
+a{color:var(--c)}
+.formula{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 20px;font:13.5px/1.75 var(--mono);white-space:pre;overflow-x:auto;margin:0}
+.formula b{color:var(--c);font-weight:600}
+.two .tbl{height:fit-content}
+
+.status.built{border-style:solid;border-color:var(--c);color:var(--c)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+.toc a{font:500 13px var(--body);color:var(--ink);text-decoration:none;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:6px 14px}
+.toc a:hover{border-color:var(--line-strong)}
+.part{margin-top:64px;padding-top:28px;border-top:2px solid var(--line)}
+.part h2{font-size:28px}
+svg .ln-d{stroke-dasharray:6 5}
+svg .node.hot rect{stroke:var(--c);stroke-width:2}
+svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
+
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div>
+    <span class="status built">BUILT</span> <span class="status">+ ONE PROPOSAL</span>
+    <h1>Reels: watch, post, like, comment, and what's next</h1>
+    <p class="lede">Every change to TripTape's reels in one place, with a diagram for each. The rule throughout is <strong>availability over consistency</strong>: the screen reacts instantly, the server catches up in the background, and nothing fails just because Redis, the network or a notification hiccups.</p>
+  </div>
+  <div class="meta">Reels design · Dec 2026<br>Part of the <a href="triptape-hld.html">TripTape HLD</a><br>Expo app · Node.js · Redis · Mongo · R2</div>
+</header>
+
+<nav class="toc" aria-label="On this page">
+  <a href="#overview-h">Overview</a>
+  <a href="#watch-h">1 · Watching</a>
+  <a href="#post-h">2 · Posting</a>
+  <a href="#likes-h">3 · Likes</a>
+  <a href="#comments-h">4 · Comments</a>
+  <a href="#foryou-h">5 · For You (proposal)</a>
+</nav>
+
+<section aria-labelledby="overview-h" style="margin-top:24px">
+  <h2 id="overview-h">What changed</h2>
+  <p class="sub">Each row has its own section and diagram below.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Area</th><th>What the user sees</th><th>How</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Watching</strong><span class="svc">useReelPlayerPool · useReelPlayback</span></td><td>Each reel starts from the beginning, with no flicker at the start, and the next ones play instantly</td><td>7 shared players, rewound on leave; textureView surface; 5 reels preloaded; on-device cache</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>Posting</strong><span class="svc">uploadQueue · UploadProgressBanner</span></td><td>Tap Post and you're back on Home; a banner shows "Posting… 42%", then "Your tape is posted!"</td><td>Background upload straight to R2 with byte progress; status polling; Retry on failure</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>Likes</strong><span class="svc">likeSync · counters · grouped.js</span></td><td>Heart and count change instantly and stick, even on bad network; "Riya and 9 others liked…"</td><td>Optimistic UI + merged, retried requests; Redis counters with Mongo fallback; batched notifications with push tiers</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>Comments</strong><span class="svc">useReelComments · engagement.service</span></td><td>Instagram-style: instant posting, replies, ♥ on comments, long-press delete, endless scroll</td><td>Idempotent posting with clientId; one level of replies; CommentLike rows; cursor paging; reply + grouped like notifications</td><td><span class="pill now">BUILT</span></td></tr>
+        <tr><td><strong>For You order</strong></td><td>A new, personal first reel every time the tab opens</td><td>Candidates from 5 sources → filter → score → mix → session list in Redis, falling back to newest first</td><td><span class="pill later">PROPOSAL</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="watch-h">
+  <h2 id="watch-h">1 · Watching: start from the beginning, no flicker</h2>
+  <p class="sub">The screen owns the video players, so reels ahead are already loading before you reach them.</p>
+  <figure>
+  <div class="diagram">
+<svg viewBox="0 0 1640 268" role="img" aria-label="Player pool: seven video players kept by the Reels screen. One reel behind is paused and rewound to the start, the reel on screen plays with a 10 second buffer using a texture view so it does not flicker, and the next five reels preload their first two seconds. Swiping away pauses the reel and rewinds it to 0:00, like Instagram.">
+<defs>
+<marker id="w-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-n" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="w-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-a" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="w-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-b" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="w-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-c" d="M0,1 L10,5 L0,9 z"/></marker>
+</defs>
+<rect class="lane" x="10" y="8" width="1620" height="250" rx="14"/>
+<text class="colh" x="24" y="38">PLAYER POOL</text>
+<text class="cols" x="24" y="56">7 players owned by the screen, not by each reel (useReelPlayerPool)</text>
+<g class="node "><rect x="24" y="96" width="200" height="70" rx="9"/>
+<text class="t" x="36" y="117">Reel −1 · behind</text>
+<text class="s" x="36" y="134">kept for a swipe back</text>
+<text class="s" x="36" y="149">paused, rewound to 0:00</text>
+</g>
+<g class="node hot"><rect x="252" y="96" width="200" height="70" rx="9"/>
+<text class="t" x="264" y="117">Reel 0 · on screen</text>
+<text class="s" x="264" y="134">plays · 10 s buffer</text>
+<text class="s" x="264" y="149">textureView (no flicker)</text>
+</g>
+<g class="node "><rect x="480" y="96" width="200" height="70" rx="9"/>
+<text class="t" x="492" y="117">Reel +1 · next</text>
+<text class="s" x="492" y="134">preloads first ~2 s</text>
+<text class="s" x="492" y="149">≤ 1.5 MB each</text>
+</g>
+<g class="node "><rect x="708" y="96" width="200" height="70" rx="9"/>
+<text class="t" x="720" y="117">Reel +2 · next</text>
+<text class="s" x="720" y="134">preloads first ~2 s</text>
+<text class="s" x="720" y="149">≤ 1.5 MB each</text>
+</g>
+<g class="node "><rect x="936" y="96" width="200" height="70" rx="9"/>
+<text class="t" x="948" y="117">Reel +3 · next</text>
+<text class="s" x="948" y="134">preloads first ~2 s</text>
+<text class="s" x="948" y="149">≤ 1.5 MB each</text>
+</g>
+<g class="node "><rect x="1164" y="96" width="200" height="70" rx="9"/>
+<text class="t" x="1176" y="117">Reel +4 · next</text>
+<text class="s" x="1176" y="134">preloads first ~2 s</text>
+<text class="s" x="1176" y="149">≤ 1.5 MB each</text>
+</g>
+<g class="node "><rect x="1392" y="96" width="200" height="70" rx="9"/>
+<text class="t" x="1404" y="117">Reel +5 · next</text>
+<text class="s" x="1404" y="134">preloads first ~2 s</text>
+<text class="s" x="1404" y="149">≤ 1.5 MB each</text>
+</g>
+<path class="halo" d="M352,166 L352,206 L124,206 L124,166"/>
+<path class="ln ln-c" d="M352,166 L352,206 L124,206 L124,166" marker-end="url(#w-c)"/>
+<text class="lbl lbl-c" x="238" y="226" text-anchor="middle">swipe away: pause + currentTime = 0</text>
+<text class="s" x="1616" y="226" text-anchor="end">every byte goes into the on-device video cache:</text>
+<text class="s" x="1616" y="244" text-anchor="end">swipe back or re-watch tomorrow = no download</text>
+</svg>
+  </div>
+  <figcaption>The highlighted player is the one on screen. When you swipe away, it pauses and jumps back to 0:00, so coming back starts from the beginning, as on Instagram. The others only buffer ~2 s each, keeping all 7 under ~17 MB.</figcaption>
+  </figure>
+  <div class="callouts">
+    <div class="callout a"><h4>Restart from 0:00</h4><p>Two places rewind: the reel itself when it stops being active (<code>useReelPlayback</code>), and the pool when a player moves from "active" to "preload". Either one alone missed some swipes.</p></div>
+    <div class="callout b"><h4>No flicker at the start</h4><p>Android's default video surface can show a black frame or the last frame of the previous video. <code>surfaceType="textureView"</code> draws the video like a normal view, so the thumbnail-to-video handover is smooth.</p></div>
+    <div class="callout c"><h4>Sharper video</h4><p>Reels play as MP4 from the on-device cache. Once FFmpeg is installed on the server, the transcode job adds 240/480/720p HLS and real thumbnails.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="post-h">
+  <h2 id="post-h">2 · Posting: upload in the background</h2>
+  <p class="sub">Uploads take a while on mobile data. The user shouldn't have to watch a spinner while it happens.</p>
+  <figure>
+  <div class="diagram">
+<svg viewBox="0 0 1640 306" role="img" aria-label="Posting a reel: the Post screen validates and starts the upload, then the app goes straight back to Home, where a banner shows the thumbnail and the percentage uploaded. The video goes straight to R2 storage with a presigned URL, the API saves the reel as processing, and a worker transcodes it. The app polls the status, shows Finishing up, then Your tape is posted. On failure the banner offers Retry.">
+<defs>
+<marker id="p-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-n" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="p-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-a" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="p-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-b" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="p-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-c" d="M0,1 L10,5 L0,9 z"/></marker>
+</defs>
+<rect class="lane" x="10" y="8" width="380" height="290" rx="14"/>
+<text class="colh" x="24" y="38">1 · PHONE</text>
+<text class="cols" x="24" y="56">tap Post</text>
+<rect class="lane alt" x="402" y="8" width="420" height="290" rx="14"/>
+<text class="colh" x="416" y="38">2 · API + R2</text>
+<text class="cols" x="416" y="56">bytes go straight to storage</text>
+<rect class="lane" x="834" y="8" width="380" height="290" rx="14"/>
+<text class="colh" x="848" y="38">3 · WORKER</text>
+<text class="cols" x="848" y="56">transcode job</text>
+<rect class="lane alt" x="1226" y="8" width="404" height="290" rx="14"/>
+<text class="colh" x="1240" y="38">4 · PHONE (HOME)</text>
+<text class="cols" x="1240" y="56">banner on top, like Instagram</text>
+<g class="node "><rect x="24" y="86" width="352" height="84" rx="9"/>
+<text class="t" x="36" y="107">Post screen</text>
+<text class="s" x="36" y="124">validate fields · check session</text>
+<text class="s" x="36" y="139">startReelUpload() (uploadQueue.js)</text>
+<text class="s" x="36" y="154">one upload at a time</text>
+</g>
+<g class="node hot"><rect x="24" y="196" width="352" height="84" rx="9"/>
+<text class="t" x="36" y="217">Back to Home at once</text>
+<text class="s" x="36" y="234">banner: thumbnail + 'Posting… 42%'</text>
+<text class="s" x="36" y="249">keep scrolling while it uploads</text>
+</g>
+<g class="node "><rect x="416" y="86" width="392" height="84" rx="9"/>
+<text class="t" x="428" y="107">PUT video to R2</text>
+<text class="s" x="428" y="124">presigned URL: POST /media/upload-url</text>
+<text class="s" x="428" y="139">progress = bytes sent / total</text>
+<text class="s" x="428" y="154">API server never sees the bytes</text>
+<text class="tag" x="798" y="103" text-anchor="end">R2</text>
+</g>
+<g class="node "><rect x="416" y="196" width="392" height="84" rx="9"/>
+<text class="t" x="428" y="217">POST /media/reels</text>
+<text class="s" x="428" y="234">reel saved as 'processing'</text>
+<text class="s" x="428" y="249">returns reel id</text>
+<text class="tag" x="798" y="213" text-anchor="end">MONGO</text>
+</g>
+<g class="node "><rect x="848" y="196" width="352" height="84" rx="9"/>
+<text class="t" x="860" y="217">transcode job</text>
+<text class="s" x="860" y="234">HLS 240/480/720p + thumbnail</text>
+<text class="s" x="860" y="249">no FFmpeg → original passed through</text>
+<text class="s" x="860" y="264">then 'ready' + added to feed</text>
+<text class="tag" x="1190" y="213" text-anchor="end">QUEUE</text>
+</g>
+<g class="node "><rect x="1240" y="86" width="376" height="84" rx="9"/>
+<text class="t" x="1252" y="107">Poll GET /media/reels/:id/status</text>
+<text class="s" x="1252" y="124">banner: 'Finishing up…'</text>
+<text class="s" x="1252" y="139">ready → 'Your tape is posted!'</text>
+</g>
+<g class="node warn"><rect x="1240" y="196" width="376" height="84" rx="9"/>
+<text class="t" x="1252" y="217">Failed?</text>
+<text class="s" x="1252" y="234">banner shows Retry and ✕</text>
+<text class="s" x="1252" y="249">Retry re-runs the same job</text>
+</g>
+<path class="halo" d="M200,170 L200,196"/>
+<path class="ln ln-n" d="M200,170 L200,196" marker-end="url(#p-n)"/>
+<path class="halo" d="M376,128 L416,128"/>
+<path class="ln ln-n" d="M376,128 L416,128" marker-end="url(#p-n)"/>
+<text class="lbl" x="396" y="120" text-anchor="middle">bytes</text>
+<path class="halo" d="M612,170 L612,196"/>
+<path class="ln ln-n" d="M612,170 L612,196" marker-end="url(#p-n)"/>
+<path class="halo" d="M808,238 L848,238"/>
+<path class="ln ln-n" d="M808,238 L848,238" marker-end="url(#p-n)"/>
+<path class="halo" d="M1200,238 L1220,238 L1220,128 L1240,128"/>
+<path class="ln ln-c" d="M1200,238 L1220,238 L1220,128 L1240,128" marker-end="url(#p-c)"/>
+<text class="lbl lbl-c" x="1220" y="186" text-anchor="middle">ready</text>
+<path class="halo" d="M1428,170 L1428,196"/>
+<path class="ln ln-b ln-d" d="M1428,170 L1428,196" marker-end="url(#p-b)"/>
+<text class="lbl lbl-b" x="1436" y="187" text-anchor="start">error</text>
+</svg>
+  </div>
+  <figcaption>The upload is kept in a small store outside any screen (<code>uploadQueue.js</code>), so leaving the Post screen doesn't cancel it. The banner reads that store from anywhere in the app. One upload runs at a time.</figcaption>
+  </figure>
+  <p class="note">Limits: the upload lives in memory, so closing the app mid-upload loses it. Without FFmpeg on the server there are no thumbnails or HLS versions yet. Code: <code>src/features/postReel/uploadQueue.js</code>, <code>components/UploadProgressBanner.js</code>, <code>src/api/media.js</code>.</p>
+</section>
+
+<section aria-labelledby="likes-h">
+  <h2 id="likes-h">3 · Likes: instant on screen, correct eventually</h2>
+  <p class="sub">The like count shown can be a few seconds behind for other people. The person who tapped always sees their own like right away.</p>
+  <div class="bar"><div class="legend" style="margin-left:0">
+  <span><i class="sw"></i>normal path</span>
+  <span><i class="sw d" style="border-color:var(--b)"></i>fallback when something fails</span>
+  <span><i class="sw" style="border-color:var(--c)"></i>background / later</span>
+</div></div>
+  <figure>
+  <div class="diagram">
+<svg viewBox="0 0 1640 416" role="img" aria-label="Likes: the phone changes the heart and count at once; likeSync merges quick taps, keeps one request per reel in flight and retries failures, undoing the like only if the server refuses it or retries give up. The API writes the Like row first (unique per user and reel), bumps the Redis counter, and records a grouped notification event. If Redis is down the counter falls back to Mongo. Every 60 seconds a worker recounts likes from the rows, and a batching job sends grouped notifications with pushes only at 1, 10, 25, 50 and then doubling.">
+<defs>
+<marker id="l-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-n" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="l-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-a" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="l-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-b" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="l-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-c" d="M0,1 L10,5 L0,9 z"/></marker>
+</defs>
+<rect class="lane" x="10" y="8" width="380" height="400" rx="14"/>
+<text class="colh" x="24" y="38">1 · PHONE</text>
+<text class="cols" x="24" y="56">likeSync.js</text>
+<rect class="lane alt" x="402" y="8" width="420" height="400" rx="14"/>
+<text class="colh" x="416" y="38">2 · API</text>
+<text class="cols" x="416" y="56">PUT / DELETE /reels/:id/like</text>
+<rect class="lane" x="834" y="8" width="380" height="400" rx="14"/>
+<text class="colh" x="848" y="38">3 · STORES</text>
+<text class="cols" x="848" y="56">rows are the truth</text>
+<rect class="lane alt" x="1226" y="8" width="404" height="400" rx="14"/>
+<text class="colh" x="1240" y="38">4 · LATER</text>
+<text class="cols" x="1240" y="56">worker jobs</text>
+<g class="node hot"><rect x="24" y="86" width="352" height="70" rx="9"/>
+<text class="t" x="36" y="107">Tap ♥</text>
+<text class="s" x="36" y="124">heart + count change at once</text>
+<text class="s" x="36" y="139">no spinner, no waiting</text>
+</g>
+<g class="node "><rect x="24" y="186" width="352" height="100" rx="9"/>
+<text class="t" x="36" y="207">likeSync</text>
+<text class="s" x="36" y="224">taps within 400 ms merge into one</text>
+<text class="s" x="36" y="239">like → unlike = nothing sent</text>
+<text class="s" x="36" y="254">one request per tape at a time</text>
+<text class="s" x="36" y="269">retry 2·5·15·30·60 s + on app open</text>
+</g>
+<g class="node warn"><rect x="24" y="306" width="352" height="70" rx="9"/>
+<text class="t" x="36" y="327">Undo only if…</text>
+<text class="s" x="36" y="344">the server says no (4xx)</text>
+<text class="s" x="36" y="359">or retries give up (~2 min)</text>
+</g>
+<g class="node "><rect x="416" y="86" width="392" height="70" rx="9"/>
+<text class="t" x="428" y="107">Like row first</text>
+<text class="s" x="428" y="124">unique (user, reel): no double count</text>
+<text class="s" x="428" y="139">same choice twice = no-op</text>
+</g>
+<g class="node "><rect x="416" y="186" width="392" height="70" rx="9"/>
+<text class="t" x="428" y="207">Bump the counter</text>
+<text class="s" x="428" y="224">HINCRBY likes ±1</text>
+<text class="s" x="428" y="239">already liked → show at least 1</text>
+</g>
+<g class="node "><rect x="416" y="306" width="392" height="70" rx="9"/>
+<text class="t" x="428" y="327">groupEvent('like')</text>
+<text class="s" x="428" y="344">one SET NX per 10 s window</text>
+<text class="s" x="428" y="359">errors swallowed (fail open)</text>
+</g>
+<g class="node "><rect x="848" y="86" width="352" height="70" rx="9"/>
+<text class="t" x="860" y="107">Like</text>
+<text class="s" x="860" y="124">{ user, reel } unique index</text>
+<text class="tag" x="1190" y="103" text-anchor="end">MONGO</text>
+</g>
+<g class="node "><rect x="848" y="186" width="352" height="70" rx="9"/>
+<text class="t" x="860" y="207">reel:cnt:v1:{id}</text>
+<text class="s" x="860" y="224">live likes · comments · views</text>
+<text class="s" x="860" y="239">read by every feed page</text>
+<text class="tag" x="1190" y="203" text-anchor="end">REDIS</text>
+</g>
+<g class="node warn"><rect x="848" y="306" width="352" height="70" rx="9"/>
+<text class="t" x="860" y="327">Redis down?</text>
+<text class="s" x="860" y="344">$inc on the reel in Mongo</text>
+<text class="s" x="860" y="359">the like still succeeds</text>
+</g>
+<g class="node "><rect x="1240" y="86" width="376" height="84" rx="9"/>
+<text class="t" x="1252" y="107">Counter flush · every 60 s</text>
+<text class="s" x="1252" y="124">recounts likes from Like rows</text>
+<text class="s" x="1252" y="139">writes reel.likes in Mongo</text>
+<text class="s" x="1252" y="154">a drifted count heals itself</text>
+</g>
+<g class="node "><rect x="1240" y="290" width="376" height="86" rx="9"/>
+<text class="t" x="1252" y="311">notify-groups job</text>
+<text class="s" x="1252" y="328">one row: 'Riya and 9 others…'</text>
+<text class="s" x="1252" y="343">push only at 1, 10, 25, 50,</text>
+<text class="s" x="1252" y="358">then 100, 200, 400…</text>
+</g>
+<path class="halo" d="M200,156 L200,186"/>
+<path class="ln ln-n" d="M200,156 L200,186" marker-end="url(#l-n)"/>
+<path class="halo" d="M376,236 L396,236 L396,121 L416,121"/>
+<path class="ln ln-n" d="M376,236 L396,236 L396,121 L416,121" marker-end="url(#l-n)"/>
+<path class="halo" d="M200,286 L200,306"/>
+<path class="ln ln-b ln-d" d="M200,286 L200,306" marker-end="url(#l-b)"/>
+<path class="halo" d="M808,121 L848,121"/>
+<path class="ln ln-n" d="M808,121 L848,121" marker-end="url(#l-n)"/>
+<path class="halo" d="M612,156 L612,186"/>
+<path class="ln ln-n" d="M612,156 L612,186" marker-end="url(#l-n)"/>
+<path class="halo" d="M808,221 L848,221"/>
+<path class="ln ln-n" d="M808,221 L848,221" marker-end="url(#l-n)"/>
+<path class="halo" d="M612,256 L612,306"/>
+<path class="ln ln-n" d="M612,256 L612,306" marker-end="url(#l-n)"/>
+<path class="halo" d="M1024,256 L1024,306"/>
+<path class="ln ln-b ln-d" d="M1024,256 L1024,306" marker-end="url(#l-b)"/>
+<text class="lbl lbl-b" x="1032" y="285" text-anchor="start">if down</text>
+<path class="halo" d="M1200,121 L1240,121"/>
+<path class="ln ln-c" d="M1200,121 L1240,121" marker-end="url(#l-c)"/>
+<text class="lbl lbl-c" x="1220" y="113" text-anchor="middle">recount</text>
+<path class="halo" d="M808,341 L828,341 L828,390 L1428,390 L1428,376"/>
+<path class="ln ln-c" d="M808,341 L828,341 L828,390 L1428,390 L1428,376" marker-end="url(#l-c)"/>
+<text class="lbl lbl-c" x="1120" y="404" text-anchor="middle">first like in a window schedules one job</text>
+</svg>
+  </div>
+  <figcaption>Rows (Like) are the truth; the Redis counter is a fast copy that the 60 s flush repairs from the rows. That's why a lost or repeated bump can never leave a count wrong for long.</figcaption>
+  </figure>
+  <div class="callouts">
+    <div class="callout a"><h4>Why the phone waits 400 ms</h4><p>People double-tap and change their mind. Waiting briefly turns like → unlike → like into one request, or none if it ends where it started.</p></div>
+    <div class="callout b"><h4>Why retries can't double count</h4><p>A like is "set liked = true", not "+1". Sending it twice finds the existing row (unique index) and changes nothing.</p></div>
+    <div class="callout c"><h4>Why Redis being down is fine</h4><p>The counter falls back to <code>$inc</code> on the reel in Mongo. Slower, but the like succeeds, and the next flush recounts anyway.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="comments-h">
+  <h2 id="comments-h">4 · Comments: Instagram-style threads</h2>
+  <p class="sub">Post, reply, like and delete, all instant on screen, all safe to retry.</p>
+  <figure>
+  <div class="diagram">
+<svg viewBox="0 0 1640 426" role="img" aria-label="Comments: the phone shows a new comment at once as Posting, with a clientId made on the phone, and retries with the same clientId. The API returns the existing comment if that clientId was already saved, so retries never duplicate. Replies are one level deep. Comment likes are one CommentLike row per person. Lists page by a createdAt and id cursor. The comment count lives in the Redis counter with a Mongo fallback. Replies notify the thread author, comments notify the reel owner, comment likes are grouped. Long-press deletes a comment with its replies and their likes.">
+<defs>
+<marker id="c-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-n" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="c-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-a" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="c-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-b" d="M0,1 L10,5 L0,9 z"/></marker>
+<marker id="c-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-c" d="M0,1 L10,5 L0,9 z"/></marker>
+</defs>
+<rect class="lane" x="10" y="8" width="380" height="410" rx="14"/>
+<text class="colh" x="24" y="38">1 · PHONE</text>
+<text class="cols" x="24" y="56">useReelComments.js</text>
+<rect class="lane alt" x="402" y="8" width="420" height="410" rx="14"/>
+<text class="colh" x="416" y="38">2 · API</text>
+<text class="cols" x="416" y="56">/reels/…/comments</text>
+<rect class="lane" x="834" y="8" width="380" height="410" rx="14"/>
+<text class="colh" x="848" y="38">3 · STORES</text>
+<text class="cols" x="848" y="56">Mongo rows + Redis count</text>
+<rect class="lane alt" x="1226" y="8" width="404" height="410" rx="14"/>
+<text class="colh" x="1240" y="38">4 · SIDE EFFECTS</text>
+<text class="cols" x="1240" y="56">notifications · cleanup</text>
+<g class="node hot"><rect x="24" y="86" width="352" height="84" rx="9"/>
+<text class="t" x="36" y="107">Send comment</text>
+<text class="s" x="36" y="124">row shows at once: 'Posting…'</text>
+<text class="s" x="36" y="139">clientId made on the phone</text>
+<text class="s" x="36" y="154">count +1 right away</text>
+</g>
+<g class="node "><rect x="24" y="196" width="352" height="84" rx="9"/>
+<text class="t" x="36" y="217">sendWithRetry (retry.js)</text>
+<text class="s" x="36" y="234">same clientId on every retry</text>
+<text class="s" x="36" y="249">2·5·15·30·60 s, 4xx stops</text>
+<text class="s" x="36" y="264">gave up → 'Tap to retry', count −1</text>
+</g>
+<g class="node "><rect x="24" y="306" width="352" height="84" rx="9"/>
+<text class="t" x="36" y="327">Read + like</text>
+<text class="s" x="36" y="344">newest first, 30 per page</text>
+<text class="s" x="36" y="359">'View N replies' → oldest first</text>
+<text class="s" x="36" y="374">♥ on comments uses likeSync too</text>
+</g>
+<g class="node "><rect x="416" y="86" width="392" height="84" rx="9"/>
+<text class="t" x="428" y="107">POST /reels/:id/comments</text>
+<text class="s" x="428" y="124">{ text, parentId, clientId }</text>
+<text class="s" x="428" y="139">clientId seen? → return that comment</text>
+<text class="s" x="428" y="154">reply to a reply → top comment</text>
+</g>
+<g class="node "><rect x="416" y="196" width="392" height="84" rx="9"/>
+<text class="t" x="428" y="217">PUT · DELETE /reels/comments/:id/like</text>
+<text class="s" x="428" y="234">CommentLike row, then likes $inc</text>
+<text class="s" x="428" y="249">already liked = no-op</text>
+<text class="s" x="428" y="264">groupEvent('comment_like')</text>
+</g>
+<g class="node "><rect x="416" y="306" width="392" height="84" rx="9"/>
+<text class="t" x="428" y="327">GET …/comments · …/replies</text>
+<text class="s" x="428" y="344">cursor = &lt;createdAt&gt;_&lt;_id&gt;</text>
+<text class="s" x="428" y="359">new comments never shift a page</text>
+<text class="s" x="428" y="374">likedByMe filled per viewer</text>
+</g>
+<g class="node "><rect x="848" y="86" width="352" height="84" rx="9"/>
+<text class="t" x="860" y="107">Comment</text>
+<text class="s" x="860" y="124">unique (user, clientId)</text>
+<text class="s" x="860" y="139">parent · replyCount · likes</text>
+<text class="s" x="860" y="154">parent's replyCount $inc</text>
+<text class="tag" x="1190" y="103" text-anchor="end">MONGO</text>
+</g>
+<g class="node "><rect x="848" y="196" width="352" height="70" rx="9"/>
+<text class="t" x="860" y="217">CommentLike</text>
+<text class="s" x="860" y="234">unique (user, comment)</text>
+<text class="tag" x="1190" y="213" text-anchor="end">MONGO</text>
+</g>
+<g class="node "><rect x="848" y="306" width="352" height="70" rx="9"/>
+<text class="t" x="860" y="327">reel:cnt:v1:{id}</text>
+<text class="s" x="860" y="344">comments ±1</text>
+<text class="s" x="860" y="359">Redis down → $inc in Mongo</text>
+<text class="tag" x="1190" y="323" text-anchor="end">REDIS</text>
+</g>
+<g class="node "><rect x="1240" y="86" width="376" height="84" rx="9"/>
+<text class="t" x="1252" y="107">Notify</text>
+<text class="s" x="1252" y="124">reply → thread author: 'replied…'</text>
+<text class="s" x="1252" y="139">comment → reel owner (not twice)</text>
+<text class="s" x="1252" y="154">comment likes grouped per comment</text>
+</g>
+<g class="node warn"><rect x="1240" y="196" width="376" height="100" rx="9"/>
+<text class="t" x="1252" y="217">Delete (long-press)</text>
+<text class="s" x="1252" y="234">your comment, or any on your reel</text>
+<text class="s" x="1252" y="249">removes its replies + their likes</text>
+<text class="s" x="1252" y="264">count −N · parent replyCount −1</text>
+<text class="s" x="1252" y="279">404 = already gone = fine</text>
+</g>
+<path class="halo" d="M200,170 L200,196"/>
+<path class="ln ln-n" d="M200,170 L200,196" marker-end="url(#c-n)"/>
+<path class="halo" d="M376,238 L396,238 L396,128 L416,128"/>
+<path class="ln ln-n" d="M376,238 L396,238 L396,128 L416,128" marker-end="url(#c-n)"/>
+<path class="halo" d="M376,348 L416,348"/>
+<path class="ln ln-n" d="M376,348 L416,348" marker-end="url(#c-n)"/>
+<path class="halo" d="M808,128 L848,128"/>
+<path class="ln ln-n" d="M808,128 L848,128" marker-end="url(#c-n)"/>
+<path class="halo" d="M808,231 L848,231"/>
+<path class="ln ln-n" d="M808,231 L848,231" marker-end="url(#c-n)"/>
+<path class="halo" d="M808,158 L828,158 L828,341 L848,341"/>
+<path class="ln ln-n" d="M808,158 L828,158 L828,341 L848,341" marker-end="url(#c-n)"/>
+<path class="halo" d="M1200,128 L1240,128"/>
+<path class="ln ln-c" d="M1200,128 L1240,128" marker-end="url(#c-c)"/>
+<path class="halo" d="M1200,231 L1220,231 L1220,150 L1240,150"/>
+<path class="ln ln-c" d="M1200,231 L1220,231 L1220,150 L1240,150" marker-end="url(#c-c)"/>
+</svg>
+  </div>
+  <figcaption>The key trick is the <code>clientId</code>: the phone names the comment before sending it. However many times a retry reaches the server, the unique index <code>(user, clientId)</code> means only one comment is ever saved.</figcaption>
+  </figure>
+  <div class="tbl" style="margin-top:16px">
+    <table>
+      <thead><tr><th>Route</th><th>Does</th><th>Safe to repeat?</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /reels/:id/comments?before=</code></td><td>Top-level comments, newest first, 30 per page</td><td>Yes (read)</td></tr>
+        <tr><td><code>POST /reels/:id/comments</code></td><td>Add a comment or a reply (<code>parentId</code>)</td><td>Yes, with the same <code>clientId</code></td></tr>
+        <tr><td><code>GET /reels/comments/:id/replies?after=</code></td><td>Replies under a comment, oldest first, 20 per page</td><td>Yes (read)</td></tr>
+        <tr><td><code>PUT · DELETE /reels/comments/:id/like</code></td><td>Like / unlike a comment</td><td>Yes (sets a state)</td></tr>
+        <tr><td><code>DELETE /reels/comments/:id</code></td><td>Delete a comment with its replies and their likes</td><td>Yes (404 = already gone)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callouts">
+    <div class="callout a"><h4>One level of replies</h4><p>Like Instagram, a reply to a reply is attached to the top comment and starts with <code>@name</code>. Threads never nest deeper, which keeps the list simple and the queries cheap.</p></div>
+    <div class="callout b"><h4>Cursor, not page numbers</h4><p>"Page 2" shifts when new comments arrive, so you'd see repeats. A cursor says "older than this comment", so new arrivals never move what you're reading.</p></div>
+    <div class="callout c"><h4>Stored counts, no counting queries</h4><p><code>replyCount</code> and <code>likes</code> live on the comment and change with <code>$inc</code>, so "View 12 replies" and "♥ 40" need no extra query.</p></div>
+  </div>
+  <p class="note">Limits: a comment (or comment like) still retrying is lost if that reel's item is unmounted (scrolled far away or the app closed). Comment like counts are on the comment document; if one comment ever gets very heavy traffic, move them to Redis like reel likes. Code: <code>src/modules/reels/engagement.service.js</code>, <code>comment.model.js</code>, <code>commentLike.model.js</code>; app: <code>features/reels/hooks/useReelComments.js</code>, <code>retry.js</code>, <code>likeSync.js</code>.</p>
+</section>
+
+<div class="part" id="foryou">
+  <span class="status">PROPOSAL · NOT BUILT YET</span>
+  <h2 id="foryou-h">5 · For You: a new reel every time the tab opens</h2>
+  <p class="sub">How TripTape should pick reels when someone opens the Reels tab: personal, different on every visit, and steering people toward trips they'd book. It reuses Redis, Mongo, the worker and the engagement batch. If the recommender fails, the tab still shows reels.</p>
+</div>
+
+<section aria-labelledby="today-h" style="margin-top:8px">
+  <h2 id="today-h">Where we are today</h2>
+  <p class="sub">What the Reels tab does now, and why that isn't enough.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Today</th><th>Effect</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Newest first</strong><span class="svc">feed index in Redis, ordered by createdAt</span></td><td>Everyone sees the same first reel, and it only changes when someone posts.</td></tr>
+        <tr><td><strong>Short feeds loop</strong></td><td>With few reels the same ones repeat in the same order.</td></tr>
+        <tr><td><strong>Taste lives on the phone only</strong><span class="svc">features/taste/taste.js</span></td><td>We already learn which places and landscape types a person watches (3 s watch = 1, like = 2), but only Home's "Because you watched…" uses it. The feed doesn't, and the server never sees it.</td></tr>
+        <tr><td><strong>Only "watched 3 s" is recorded</strong></td><td>No watch time, skips or rewatches, which are the strongest signals Instagram uses.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="flow-h">
+  <h2 id="flow-h">The pipeline</h2>
+  <p class="sub">Runs once each time the tab is opened. The result is saved for that session, and pages are read from it.</p>
+  <figure>
+  <div class="diagram">
+<svg viewBox="0 0 1640 560" role="img" aria-label="For You pipeline: opening the Reels tab starts a session; about 500 candidates are gathered from five sources (taste match, trending near you, following, travel intent, exploration); they are filtered (already seen, own, reported, not ready), scored, mixed for variety, and saved as a session list in Redis, from which the app reads pages. If any step fails the feed falls back to trending, then newest first. In the background a worker precomputes trending and per-place lists every 15 minutes, and signals from the app's engagement batch update the seen list and the taste profile.">
+<defs>
+<marker id="r-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-n" d="M0,1 L10,5 L0,9 z"/></marker>
+</defs>
+<rect class="lane " x="10" y="8" width="220" height="398" rx="14"/>
+<text class="colh" x="24" y="38">1 · OPEN</text>
+<text class="cols" x="24" y="56">user taps Reels</text>
+<rect class="lane alt" x="242" y="8" width="300" height="398" rx="14"/>
+<text class="colh" x="256" y="38">2 · CANDIDATES</text>
+<text class="cols" x="256" y="56">~500 reels from 5 sources</text>
+<rect class="lane " x="554" y="8" width="580" height="398" rx="14"/>
+<text class="colh" x="568" y="38">3 · FILTER · SCORE · MIX</text>
+<text class="cols" x="568" y="56">milliseconds in Node</text>
+<rect class="lane alt" x="1146" y="8" width="484" height="398" rx="14"/>
+<text class="colh" x="1160" y="38">4 · SERVE</text>
+<text class="cols" x="1160" y="56">stable while scrolling, new next visit</text>
+<rect class="lane " x="10" y="418" width="1620" height="134" rx="14"/>
+<text class="colh" x="24" y="446">BACKGROUND</text>
+<text class="cols" x="24" y="464">keeps the inputs fresh</text>
+
+<g class="node "><rect x="24" y="96" width="192" height="70" rx="9"/>
+<text class="t" x="36" y="117">Open Reels tab</text>
+<text class="s" x="36" y="134">GET /feed/for-you</text>
+<text class="s" x="36" y="149">new session + seed</text>
+</g>
+<g class="node "><rect x="24" y="196" width="192" height="84" rx="9"/>
+<text class="t" x="36" y="217">Warm-up</text>
+<text class="s" x="36" y="234">page 1 built when</text>
+<text class="s" x="36" y="249">the app opens, so</text>
+<text class="s" x="36" y="264">the tab is instant</text>
+</g>
+<g class="node "><rect x="24" y="310" width="192" height="70" rx="9"/>
+<text class="t" x="36" y="331">Guests</text>
+<text class="s" x="36" y="348">trending · explore</text>
+<text class="s" x="36" y="363">+ phone's taste</text>
+</g>
+
+<rect class="box-group" x="250" y="86" width="284" height="306" rx="12"/>
+<g class="node mini"><rect x="258" y="96" width="268" height="50" rx="9"/>
+<text class="t" x="270" y="116">Taste match · ~35%</text>
+<text class="s" x="270" y="133">places + landscape types they watch</text>
+</g>
+<g class="node mini"><rect x="258" y="154" width="268" height="50" rx="9"/>
+<text class="t" x="270" y="174">Trending near you · ~20%</text>
+<text class="s" x="270" y="191">recent likes + views, per region</text>
+</g>
+<g class="node mini"><rect x="258" y="212" width="268" height="50" rx="9"/>
+<text class="t" x="270" y="232">Following · ~20%</text>
+<text class="s" x="270" y="249">new reels from creators they follow</text>
+</g>
+<g class="node mini"><rect x="258" y="270" width="268" height="50" rx="9"/>
+<text class="t" x="270" y="290">Travel intent · ~10%</text>
+<text class="s" x="270" y="307">wishlist · booked trip · viewed trips</text>
+</g>
+<g class="node mini"><rect x="258" y="328" width="268" height="54" rx="9"/>
+<text class="t" x="270" y="348">Exploration · ~15%</text>
+<text class="s" x="270" y="365">fresh (&lt; 48 h), few views, random</text>
+</g>
+
+<g class="node "><rect x="568" y="96" width="176" height="110" rx="9"/>
+<text class="t" x="580" y="117">Filter</text>
+<text class="s" x="580" y="136">already seen</text>
+<text class="s" x="580" y="151">their own reels</text>
+<text class="s" x="580" y="166">reported · blocked</text>
+<text class="s" x="580" y="181">not ready yet</text>
+</g>
+<g class="node "><rect x="758" y="96" width="176" height="110" rx="9"/>
+<text class="t" x="770" y="117">Score</text>
+<text class="s" x="770" y="136">taste × 0.35</text>
+<text class="s" x="770" y="151">quality × 0.25</text>
+<text class="s" x="770" y="166">fresh·follow·trip</text>
+<text class="s" x="770" y="181">± 10% session nudge</text>
+</g>
+<g class="node "><rect x="948" y="96" width="176" height="110" rx="9"/>
+<text class="t" x="960" y="117">Mix for variety</text>
+<text class="s" x="960" y="136">no creator twice</text>
+<text class="s" x="960" y="151">≤ 2 same place / 5</text>
+<text class="s" x="960" y="166">mix landscapes</text>
+<text class="s" x="960" y="181">1 explore in 5</text>
+</g>
+<g class="node "><rect x="948" y="250" width="176" height="84" rx="9"/>
+<text class="t" x="960" y="271">Out of unseen?</text>
+<text class="s" x="960" y="288">→ older popular</text>
+<text class="s" x="960" y="303">→ seen longest ago</text>
+<text class="s" x="960" y="318">no hard loop</text>
+</g>
+
+<g class="node "><rect x="1160" y="96" width="216" height="84" rx="9"/>
+<text class="t" x="1172" y="117">Session list</text>
+<text class="s" x="1172" y="134">ranked reel ids</text>
+<text class="s" x="1172" y="149">foryou:{user}:{sid}</text>
+<text class="s" x="1172" y="164">kept 1 h</text>
+<text class="tag" x="1366" y="113" text-anchor="end">REDIS</text>
+</g>
+<g class="node ext"><rect x="1400" y="96" width="216" height="84" rx="9"/>
+<text class="t" x="1412" y="117">Fail open</text>
+<text class="s" x="1412" y="134">personal fails →</text>
+<text class="s" x="1412" y="149">trending → newest</text>
+<text class="s" x="1412" y="164">never an error</text>
+</g>
+<g class="node "><rect x="1160" y="230" width="456" height="90" rx="9"/>
+<text class="t" x="1172" y="251">Pages to the app</text>
+<text class="s" x="1172" y="268">cursor = position in the session list</text>
+<text class="s" x="1172" y="283">same order while scrolling; next visit = new session</text>
+<text class="s" x="1172" y="298">app preloads 5 reels ahead (player pool)</text>
+</g>
+
+<g class="node "><rect x="256" y="476" width="272" height="64" rx="9"/>
+<text class="t" x="268" y="497">Precompute worker · 15 min</text>
+<text class="s" x="268" y="514">trending per region (zset)</text>
+<text class="s" x="268" y="529">best reels per place</text>
+</g>
+<g class="node "><rect x="568" y="476" width="556" height="64" rx="9"/>
+<text class="t" x="580" y="497">Signals from the app (the existing 10 s engagement batch)</text>
+<text class="s" x="580" y="514">watch % · quick skips (negative) · rewatches · shares · trip taps · likes</text>
+<text class="s" x="580" y="529">→ "seen" list per user (filter) and taste profile on the server (score)</text>
+</g>
+
+<path class="halo" d="M216,131 L250,131"/>
+<path class="ln ln-n" d="M216,131 L250,131" marker-end="url(#r-m)"/>
+<path class="halo" d="M534,151 L568,151"/>
+<path class="ln ln-n" d="M534,151 L568,151" marker-end="url(#r-m)"/>
+<path class="halo" d="M744,151 L758,151"/>
+<path class="ln ln-n" d="M744,151 L758,151" marker-end="url(#r-m)"/>
+<path class="halo" d="M934,151 L948,151"/>
+<path class="ln ln-n" d="M934,151 L948,151" marker-end="url(#r-m)"/>
+<path class="halo" d="M1124,138 L1160,138"/>
+<path class="ln ln-n" d="M1124,138 L1160,138" marker-end="url(#r-m)"/>
+<path class="halo" d="M1268,180 L1268,230"/>
+<path class="ln ln-n" d="M1268,180 L1268,230" marker-end="url(#r-m)"/>
+<path class="halo" d="M1036,206 L1036,250"/>
+<path class="ln ln-n" d="M1036,206 L1036,250" marker-end="url(#r-m)"/>
+<path class="halo" d="M392,476 L392,392"/>
+<path class="ln ln-n" d="M392,476 L392,392" marker-end="url(#r-m)"/>
+<path class="halo" d="M656,476 L656,206"/>
+<path class="ln ln-n" d="M656,476 L656,206" marker-end="url(#r-m)"/>
+<path class="halo" d="M846,476 L846,206"/>
+<path class="ln ln-n" d="M846,476 L846,206" marker-end="url(#r-m)"/>
+<text class="lbl" x="664" y="232">seen</text>
+<text class="lbl" x="854" y="232">taste</text>
+<text class="lbl" x="400" y="440">trending · per place</text>
+</svg>
+  </div>
+  <figcaption>Top: what happens when the tab opens. Bottom: what keeps the inputs fresh. The heavy work (trending, best per place) is precomputed, so opening the tab only scores ~500 reels, which takes milliseconds.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="sources-h">
+  <h2 id="sources-h">Step 2 · Where candidates come from</h2>
+  <p class="sub">Several sources, so the feed is personal without trapping people in a bubble. Shares are starting points to tune with data.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Source</th><th class="n">Share</th><th>Picks</th><th>Built from</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Taste match</strong></td><td class="n">~35%</td><td>Reels from the places and landscape types this person watches most</td><td>Taste profile (synced from the phone) + the <code>locationKey</code> index on reels</td></tr>
+        <tr><td><strong>Trending near you</strong></td><td class="n">~20%</td><td>Reels gaining likes and views fastest in their region</td><td>Live counters in Redis → worker → sorted set per region</td></tr>
+        <tr><td><strong>Following</strong></td><td class="n">~20%</td><td>New reels from creators they follow</td><td>Follows</td></tr>
+        <tr><td><strong>Travel intent</strong></td><td class="n">~10%</td><td>Reels about their wishlist, their upcoming booked trip, trips they viewed recently (same destination or agency)</td><td>Bookings, wishlist, trip views. This is TripTape's edge over Instagram.</td></tr>
+        <tr><td><strong>Exploration</strong></td><td class="n">~15%</td><td>Fresh reels (&lt; 48 h) with few views, chosen at random</td><td>New creators get an audience, and we learn what else a person likes</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="score-h">
+  <h2 id="score-h">Steps 3 &amp; 4 · Filter, score, mix</h2>
+  <p class="sub">Simple, explainable rules first. A learned model can replace the weights later (phase 3).</p>
+  <div class="two">
+<pre class="formula"><b>score</b> = 0.35 × taste match     how well the reel's place + type fit their taste (0–1)
+      + 0.25 × quality         (likes + 2×comments + 3×shares + 5×trip taps)
+                               ÷ (views + 50)
+      + 0.15 × freshness       fades over ~2 days
+      + 0.15 × relationship    follows the creator / has liked their reels
+      + 0.10 × travel intent   matches their wishlist or booked trip
+
+then × (1 ± 10%)               random nudge from the session's seed
+then × 0.5 if quick-skipped    a similar reel was swiped away in &lt; 1 s</pre>
+    <ol class="steps">
+      <li><div><strong>Filter first</strong><span>Drop reels already seen (last ~2,000 reels or 30 days), their own reels, reported or blocked ones, and reels still processing.</span></div></li>
+      <li><div><strong>Why "+ 50 views"</strong><span>A reel with 2 likes from 2 views shouldn't outrank one with 2,000 likes from 10,000. Adding 50 views keeps tiny samples from looking perfect.</span></div></li>
+      <li><div><strong>Why "trip taps" weigh most</strong><span>Reels exist to sell trips. A reel that makes people open the trip is worth more than one that only gets likes.</span></div></li>
+      <li><div><strong>Mix for variety</strong><span>Never the same creator twice in a row, at most 2 reels from one place in any 5, mixed landscape types, and one exploration reel in every 5.</span></div></li>
+    </ol>
+  </div>
+</section>
+
+<section aria-labelledby="fresh-h">
+  <h2 id="fresh-h">Step 5 · Why it's new every time</h2>
+  <div class="callouts">
+    <div class="callout a"><h4>A new session per visit</h4><p>Each tab open gets its own random seed. Scores are nudged by up to ±10%, so the order changes each visit while staying relevant.</p></div>
+    <div class="callout b"><h4>Seen reels are skipped</h4><p>The seen list means the first reel is never the one shown last time. It's kept per user in Redis (last ~2,000 reels, 30 days).</p></div>
+    <div class="callout c"><h4>Stable while scrolling</h4><p>The ranked list is saved for the session (~1 h), and pages are slices of it. Scrolling never jumps or repeats; the next visit starts a fresh list.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="signals-h">
+  <h2 id="signals-h">Signals to start collecting</h2>
+  <p class="sub">All fit in the existing <code>POST /api/engagement/batch</code> the app sends every 10 s. No new request.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Signal</th><th>Meaning</th><th>Today</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Watch time / % completed</strong></td><td>The strongest sign someone enjoyed it (Instagram's top signal)</td><td>Only "watched 3 s"</td></tr>
+        <tr><td><strong>Quick skip</strong> (&lt; 1 s)</td><td>Negative: show fewer like this</td><td>Not recorded</td></tr>
+        <tr><td><strong>Rewatch · share · profile tap</strong></td><td>Strong positive</td><td>Shares counted in the app only</td></tr>
+        <tr><td><strong>Trip tap</strong> (opened the trip from a reel)</td><td>Intent to travel: the signal that matters most for bookings</td><td>Not recorded</td></tr>
+        <tr><td><strong>Taste profile</strong></td><td>Places and landscape types they watch, decaying over time</td><td>On the phone only; sync it to the server</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="ops-h">
+  <h2 id="ops-h">Keeping it fast and available</h2>
+  <div class="concepts">
+    <div class="cgroup"><h4>Speed</h4><dl>
+      <dt>Precompute the heavy parts</dt><dd>A worker job every ~15 min builds trending per region and the best reels per place as Redis sorted sets. Opening the tab only scores ~500 candidates.</dd>
+      <dt>Warm-up</dt><dd>Build page 1 when the app opens or Home loads, so tapping Reels is instant. The existing player pool then preloads 5 videos ahead.</dd>
+    </dl></div>
+    <div class="cgroup"><h4>Availability</h4><dl>
+      <dt>Fail open</dt><dd>If personalisation fails or is slow (&gt; 300 ms), serve trending; if that fails, newest first (today's feed). The tab never shows an error because of the recommender.</dd>
+      <dt>Stale is fine</dt><dd>Trending lists up to 15 min old and a taste profile a few minutes behind are acceptable. The feed only needs to feel fresh, not be exact.</dd>
+    </dl></div>
+    <div class="cgroup"><h4>Memory &amp; cost</h4><dl>
+      <dt>Small per-user state</dt><dd>Seen list (≤ 2,000 ids, 30-day TTL), session list (~500 ids, 1 h TTL), taste profile (≤ 40 places/types). A few KB per active user.</dd>
+      <dt>No new services</dt><dd>Redis, Mongo, the worker and the engagement batch already exist.</dd>
+    </dl></div>
+  </div>
+</section>
+
+<section aria-labelledby="phases-h">
+  <h2 id="phases-h">Build it in phases</h2>
+  <div class="stages">
+    <div class="stage"><div class="k">PHASE 1 · ~2–3 DAYS</div><div class="big" style="font-size:24px">New every visit</div><ul><li>Seen list (filter)</li><li>Trending score</li><li>Phone's taste sent with the request</li><li>Session seed + ±10% nudge</li><li>Variety rules</li><li>Fallback to newest first</li></ul></div>
+    <div class="stage"><div class="k">PHASE 2</div><div class="big" style="font-size:24px">Personal</div><ul><li>Taste profile stored on the server</li><li>Watch-time, skip and trip-tap signals</li><li>Travel-intent source</li><li>Precompute worker + warm-up</li></ul></div>
+    <div class="stage"><div class="k">PHASE 3 · 100K+ USERS</div><div class="big" style="font-size:24px">Learned</div><ul><li>Two-tower embeddings for candidates</li><li>A trained ranker replaces the weights</li><li>A/B tests to tune it</li></ul></div>
+  </div>
+</section>
+
+<section aria-labelledby="metrics-h">
+  <h2 id="metrics-h">How we'll know it works</h2>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Metric</th><th>Target</th></tr></thead>
+      <tbody>
+        <tr><td><strong>First reel is new</strong> (not seen on the last visit)</td><td>~100%</td></tr>
+        <tr><td><strong>Watch time per session</strong></td><td>Up against the newest-first feed</td></tr>
+        <tr><td><strong>Reels watched to the end</strong></td><td>Up</td></tr>
+        <tr><td><strong>Quick-skip rate</strong></td><td>Down</td></tr>
+        <tr><td><strong>Reel → trip view → booking</strong></td><td>Up: the business goal</td></tr>
+        <tr><td><strong>Reels tab p95 latency</strong></td><td>&lt; 300 ms (else the fallback serves)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">Open questions: should booked-trip reels appear even if the person has seen them (reminders before departure)? How much should agency promo tapes be capped? Do we let people say "not interested" (a strong negative signal) in phase 1 or 2?</p>
+</section>
+
+</div>
+</body>
+</html>
