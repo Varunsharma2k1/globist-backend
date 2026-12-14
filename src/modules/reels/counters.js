@@ -19,8 +19,17 @@
  *    Redis restart can lose up to a minute of views. That's acceptable.
  *  - A hash that isn't in Redis yet is filled from the reel's Mongo counts
  *    first, using "set if missing", so two servers doing it at once agree.
+ *
+ * Availability over consistency (fail open):
+ *  - If Redis is down, read() serves the counts saved on the reel in Mongo
+ *    (up to a minute old) instead of failing the feed.
+ *  - If Redis is down, bump() counts with a plain `$inc` on the reel in
+ *    Mongo instead of failing the like. The Like row is already saved, so
+ *    the user's like is never lost; only the displayed number may be
+ *    slightly off until the next flush recounts it from the rows.
  */
 const mongoose = require('mongoose');
+const logger = require('../../infra/logger');
 const { cache } = require('../../infra/redis');
 const Reel = require('./reel.model');
 const Like = require('./like.model');
@@ -34,44 +43,80 @@ const FLUSH_BATCH = 500;
 const zero = { likes: 0, comments: 0, views: 0 };
 const pick = (r) => ({ likes: r.likes || 0, comments: r.comments || 0, views: r.views || 0 });
 
+/** Counts saved on the reel documents in Mongo (what the last flush wrote). */
+async function fromMongo(ids) {
+  const rows = await Reel.find({ _id: { $in: ids } })
+    .select('likes comments views')
+    .lean();
+  return new Map(rows.map((r) => [String(r._id), pick(r)]));
+}
+
 /**
  * Counts for these reels: Map(id → {likes, comments, views}).
  * Reels without a hash yet are loaded from Mongo and stored.
+ * Never fails because of Redis: without it, Mongo's counts are served.
  */
 async function read(ids) {
   ids = ids.map(String);
-  const out = new Map();
-  if (!ids.length) return out;
+  if (!ids.length) return new Map();
 
-  const live = await cache.hashGetMany(ids.map(keyFor));
+  let live;
+  try {
+    live = await cache.hashGetMany(ids.map(keyFor));
+  } catch (err) {
+    logger.warn('counters: Redis unavailable, serving Mongo counts', { err: err.message });
+    return fromMongo(ids);
+  }
+
+  const out = new Map();
   const missing = [];
   ids.forEach((id, i) => (live[i] ? out.set(id, { ...zero, ...live[i] }) : missing.push(id)));
   if (!missing.length) return out;
 
-  const rows = await Reel.find({ _id: { $in: missing } })
-    .select('likes comments views')
-    .lean();
-  await Promise.all(rows.map((r) => cache.hashSetIfMissing(keyFor(r._id), pick(r), TTL_SEC)));
-  rows.forEach((r) => out.set(String(r._id), pick(r)));
+  const loaded = await fromMongo(missing);
+  // Seeding the hashes is only an optimisation: if it fails, the next read tries again.
+  await Promise.all(
+    [...loaded].map(([id, counts]) => cache.hashSetIfMissing(keyFor(id), counts, TTL_SEC))
+  ).catch(() => {});
+  loaded.forEach((counts, id) => out.set(id, counts));
   return out;
 }
 
-/** Add `by` to one counter of one reel; returns the new value (never below 0). */
+/**
+ * Add `by` to one counter of one reel; returns the new value (never below 0).
+ * Never fails because of Redis (see "fail open" at the top).
+ */
 async function bump(reelId, field, by) {
   const id = String(reelId);
-  await read([id]); // make sure the hash starts from the Mongo count
-  const n = await cache.hashIncr(keyFor(id), field, by, TTL_SEC);
-  await cache.setAdd(DIRTY, [id]);
-  return Math.max(0, n);
+  try {
+    await read([id]); // make sure the hash starts from the Mongo count
+    const n = await cache.hashIncr(keyFor(id), field, by, TTL_SEC);
+    await cache.setAdd(DIRTY, [id]);
+    return Math.max(0, n);
+  } catch (err) {
+    logger.warn('counters: Redis unavailable, counting in Mongo', { field, err: err.message });
+    // Slower under heavy load (one document takes every write), but it only
+    // happens while Redis is down, and an answer beats an error.
+    const reel = await Reel.findByIdAndUpdate(id, { $inc: { [field]: by } }, { new: true })
+      .select(field)
+      .lean();
+    return Math.max(0, reel?.[field] || 0);
+  }
 }
 
 /** Views from the app's batches: { reelId: howMany }. */
 async function addViews(viewsById) {
   const ids = Object.keys(viewsById);
   if (!ids.length) return;
-  await read(ids);
-  await Promise.all(ids.map((id) => cache.hashIncr(keyFor(id), 'views', viewsById[id], TTL_SEC)));
-  await cache.setAdd(DIRTY, ids);
+  try {
+    await read(ids);
+    await Promise.all(ids.map((id) => cache.hashIncr(keyFor(id), 'views', viewsById[id], TTL_SEC)));
+    await cache.setAdd(DIRTY, ids);
+  } catch (err) {
+    // Views have no rows to recount from; dropping a batch while Redis is
+    // down is cheaper than 10,000 phones retrying it.
+    logger.warn('counters: Redis unavailable, views dropped', { reels: ids.length, err: err.message });
+  }
 }
 
 /** { reelId: count } of rows per reel, for one batch of ids. */

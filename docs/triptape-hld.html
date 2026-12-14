@@ -189,7 +189,7 @@ tr.total td.n{font:600 16px var(--display)}
     <h1>TripTape system architecture</h1>
     <p class="lede">High-level design for a travel app where short reels drive trip bookings. It can run for about <strong>$23 a month</strong> for the first 1k users and grows to a million monthly users by adding capacity, not by rewriting. Click a flow to follow one request through the system.</p>
   </div>
-  <div class="meta">HLD v1 · Nov 2026<br>AWS ap-south-1 (Mumbai) + Cloudflare<br>Node.js · PostgreSQL · Redis · R2</div>
+  <div class="meta">HLD v1.1 · Dec 2026<br>AWS ap-south-1 (Mumbai) + Cloudflare<br>Node.js · PostgreSQL · Redis · R2</div>
 </header>
 
 <figure id="fig" data-flow="all">
@@ -430,7 +430,7 @@ tr.total td.n{font:600 16px var(--display)}
 </g>
 <g class="node "><rect x="686" y="704" width="252" height="56" rx="9"/>
 <text class="t" x="698" y="725">Notifications</text>
-<text class="s" x="698" y="742">push · SMS · email triggers</text>
+<text class="s" x="698" y="742">grouped likes/follows · push tiers</text>
 </g>
 <g class="node db ">
 <path d="M1072,103 A133.0,7 0 0 1 1338,103 V207 A133.0,7 0 0 1 1072,207 Z"/>
@@ -527,7 +527,7 @@ tr.total td.n{font:600 16px var(--display)}
 </g>
 <g class="node mini"><rect x="1212" y="982" width="128" height="52" rx="9"/>
 <text class="t" x="1224" y="1003">Notifier</text>
-<text class="s" x="1224" y="1020">push · SMS · email</text>
+<text class="s" x="1224" y="1020">batched · tiers</text>
 </g>
 <g class="node "><rect x="1400" y="96" width="216" height="100" rx="9"/>
 <text class="t" x="1412" y="117">Observability</text>
@@ -603,7 +603,7 @@ tr.total td.n{font:600 16px var(--display)}
         <li><b>3</b><span>On a miss it rebuilds from a Postgres <em>read replica</em> (followed creators + trending in the user's region) and writes the result back with a 10-minute TTL.</span></li>
         <li><b>4</b><span>The response carries reel metadata. The player streams HLS from the Cloudflare CDN and picks 240p–720p to suit the connection.</span></li>
         <li><b>5</b><span>On a CDN miss the segment is pulled from R2 once. Segments never change, so they're cached for a year.</span></li>
-        <li><b>6</b><span>The app batches views and likes every ~10 s. Engagement does <code>INCR</code> in Redis, and the counter-flush worker writes totals to Postgres each minute.</span></li>
+        <li><b>6</b><span>The app batches views and likes every ~10 s. Engagement does <code>INCR</code> in Redis, and the counter-flush worker writes totals to Postgres each minute. A new like also opens a 10 s notification batch window (see <a href="#notif-h">Notifications at scale</a>).</span></li>
       </ol>
     </article>
     <article class="flowcard b">
@@ -637,6 +637,120 @@ tr.total td.n{font:600 16px var(--display)}
   </div>
 </section>
 
+<section aria-labelledby="notif-h">
+  <h2 id="notif-h">Notifications at scale (likes &amp; follows)</h2>
+  <p class="sub">Likes and follows are the highest-volume events in the app, so they are batched the way Instagram does it: one inbox row per group ("Riya and 24 others liked your tape") and a push only when a new threshold is reached. Here availability matters more than consistency: a like must never fail because of a notification, and an inbox count that's 10 s behind is fine.</p>
+  <figure>
+  <div class="diagram">
+<svg viewBox="0 0 1640 350" role="img" aria-label="Grouped notification pipeline: a like or follow request opens a 10-second batch window in Redis with SET NX; only the first event in a window enqueues a delayed job; the job closes the window, reads the current count and newest people, upserts one grouped row in MongoDB, and pushes through the notify queue to FCM only when a new threshold (1, 10, 25, 50, then doubling) is crossed. The app inbox reads the grouped rows.">
+<defs>
+<marker id="g-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-n" d="M0,1 L10,5 L0,9 z"/></marker>
+</defs>
+<rect class="lane " x="10" y="8" width="404" height="334" rx="14"/>
+<text class="colh" x="24" y="38">HOT PATH</text>
+<text class="cols" x="24" y="56">inside the like / follow request</text>
+<rect class="lane alt" x="426" y="8" width="716" height="334" rx="14"/>
+<text class="colh" x="440" y="38">BATCH</text>
+<text class="cols" x="440" y="56">one job per group per 10 s window</text>
+<rect class="lane " x="1154" y="8" width="476" height="334" rx="14"/>
+<text class="colh" x="1168" y="38">DELIVERY</text>
+<text class="cols" x="1168" y="56">inbox + push</text>
+
+<g class="node "><rect x="24" y="96" width="164" height="66" rx="9"/>
+<text class="t" x="36" y="117">Like · follow</text>
+<text class="s" x="36" y="134">row saved first</text>
+<text class="s" x="36" y="149">then groupEvent()</text>
+</g>
+<g class="node "><rect x="224" y="96" width="172" height="84" rx="9"/>
+<text class="t" x="236" y="117">Open batch window</text>
+<text class="s" x="236" y="134">SET NX EX 30</text>
+<text class="s" x="236" y="149">1st → enqueue job</text>
+<text class="s" x="236" y="164">else → done</text>
+<text class="tag" x="386" y="174" text-anchor="end">REDIS</text>
+</g>
+<g class="node ext"><rect x="24" y="230" width="372" height="66" rx="9"/>
+<text class="t" x="36" y="251">Fails open</text>
+<text class="s" x="36" y="268">Redis or queue down → like still succeeds,</text>
+<text class="s" x="36" y="283">only this notification is skipped</text>
+</g>
+
+<g class="node "><rect x="444" y="96" width="170" height="66" rx="9"/>
+<text class="t" x="456" y="117">Delayed job</text>
+<text class="s" x="456" y="134">notify-groups</text>
+<text class="s" x="456" y="149">runs 10 s later</text>
+<text class="tag" x="604" y="113" text-anchor="end">QUEUE</text>
+</g>
+<g class="node "><rect x="640" y="78" width="230" height="118" rx="9"/>
+<text class="t" x="652" y="99">Group job</text>
+<text class="s" x="652" y="118">1 · DEL window key</text>
+<text class="s" x="652" y="134">2 · read count + newest 3</text>
+<text class="s" x="652" y="150">3 · upsert ONE row, unread</text>
+<text class="s" x="652" y="166">4 · new tier? → push</text>
+<text class="s" x="652" y="182">5 · milestones · trending</text>
+</g>
+<g class="node db ">
+<path d="M900,86 A112.0,7 0 0 1 1124,86 V182 A112.0,7 0 0 1 900,182 Z"/>
+<path class="cap" d="M900,86 A112.0,7 0 0 0 1124,86"/>
+<text class="t" x="912" y="110">MongoDB · notifications</text>
+<text class="s" x="912" y="128">1 row per (user, group)</text>
+<text class="s" x="912" y="143">count · actors · pushedTier</text>
+<text class="s" x="912" y="158">sorted by lastActivityAt</text>
+</g>
+<g class="node "><rect x="444" y="222" width="436" height="104" rx="9"/>
+<text class="t" x="456" y="244">Push thresholds (atomic pushedTier check)</text>
+<text class="s" x="456" y="262">1 → 10 → 25 → 50 → 100 → 200 → 400 → … (×2)</text>
+<text class="s" x="456" y="278">3 → 60 likes in one batch = ONE push (tier 50)</text>
+<text class="s" x="456" y="294">UPDATE … WHERE pushedTier &lt; tier: retries never re-send</text>
+<text class="s" x="456" y="310">first 10,000 likes on a tape = 11 pushes in total</text>
+</g>
+
+<g class="node "><rect x="1174" y="96" width="436" height="66" rx="9"/>
+<text class="t" x="1186" y="117">App inbox</text>
+<text class="s" x="1186" y="134">GET /notifications · unread badge polled every 30 s</text>
+<text class="s" x="1186" y="149">“Riya and 24 others liked your tape from Manali”</text>
+</g>
+<g class="node "><rect x="1174" y="230" width="200" height="66" rx="9"/>
+<text class="t" x="1186" y="251">Notify queue</text>
+<text class="s" x="1186" y="268">retries · backoff</text>
+<text class="s" x="1186" y="283">failed → DLQ</text>
+<text class="tag" x="1364" y="247" text-anchor="end">QUEUE</text>
+</g>
+<g class="node ext"><rect x="1404" y="230" width="206" height="66" rx="9"/>
+<text class="t" x="1416" y="251">FCM / APNs</text>
+<text class="s" x="1416" y="268">one push per new tier</text>
+<text class="s" x="1416" y="283">per tape · per day</text>
+</g>
+
+<path class="halo" d="M188,129 L224,129"/>
+<path class="ln ln-n" d="M188,129 L224,129" marker-end="url(#g-m)"/>
+<path class="halo" d="M396,129 L444,129"/>
+<path class="ln ln-n" d="M396,129 L444,129" marker-end="url(#g-m)"/>
+<path class="halo" d="M614,129 L640,129"/>
+<path class="ln ln-n" d="M614,129 L640,129" marker-end="url(#g-m)"/>
+<path class="halo" d="M870,134 L900,134"/>
+<path class="ln ln-n" d="M870,134 L900,134" marker-end="url(#g-m)"/>
+<path class="halo" d="M755,196 L755,222"/>
+<path class="ln ln-n" d="M755,196 L755,222" marker-end="url(#g-m)"/>
+<path class="halo" d="M1124,129 L1174,129"/>
+<path class="ln ln-n" d="M1124,129 L1174,129" marker-end="url(#g-m)"/>
+<path class="halo" d="M880,263 L1174,263"/>
+<path class="ln ln-n" d="M880,263 L1174,263" marker-end="url(#g-m)"/>
+<path class="halo" d="M1374,263 L1404,263"/>
+<path class="ln ln-n" d="M1374,263 L1404,263" marker-end="url(#g-m)"/>
+<text class="lbl" x="1027" y="255" text-anchor="middle">new tier only</text>
+<text class="lbl" x="1149" y="121" text-anchor="middle">read</text>
+</svg>
+  </div>
+  <figcaption>Each like/follow costs one Redis call on the request. The first event in a window schedules a job; every other event in that window is absorbed. The job reads the truth at that moment (the live like count, the newest people), so nothing is lost when the window closes. Follows are grouped per day, likes per tape. Comments stay one row each, as on Instagram.</figcaption>
+  </figure>
+  <div class="callouts">
+    <div class="callout a"><h4>Before: 10,000 likes in a minute</h4><p>10,000 inbox rows, 10,000 pushes to one phone, and ~30,000 extra database queries on the like requests (row, name lookup, milestone check).</p></div>
+    <div class="callout b"><h4>After: the same 10,000 likes</h4><p>10,000 cheap <code>SET NX</code> calls, about 6 jobs (one per 10 s window), one inbox row, and pushes only at the tiers crossed: 11 for the tape's first 10,000 likes.</p></div>
+    <div class="callout c"><h4>Why it stays correct enough</h4><p>The row's count is read from the live counters, not added up, so lost or repeated events can't drift it. A unique index (user, groupKey) keeps one row per group, and the atomic tier update stops double pushes.</p></div>
+  </div>
+  <p class="note">Tuning: <code>NOTIFY_BATCH_MS</code> sets the window (default 10 s). Without <code>REDIS_URL</code> the windows live in one server's memory, so set Redis before running more than one API instance. Code: <code>src/modules/notifications/grouped.js</code>.</p>
+</section>
+
 <section aria-labelledby="store-h">
   <h2 id="store-h">Which store holds what</h2>
   <p class="sub">Start with three: Postgres, Redis and R2. Add the others only when the trigger in the last column happens.</p>
@@ -645,12 +759,12 @@ tr.total td.n{font:600 16px var(--display)}
       <thead><tr><th>Store</th><th>Holds</th><th>Why this one</th><th>Stage</th><th>Add or upgrade when</th></tr></thead>
       <tbody>
         <tr><td><strong>PostgreSQL</strong><span class="svc">AWS RDS · PgBouncer</span></td><td>Users, follows, reels metadata, trips, slots, bookings, payments ledger, outbox</td><td>ACID transactions and row locks stop a seat being sold twice. Foreign keys keep the money data consistent.</td><td><span class="pill now">DAY 1</span></td><td>Add a read replica above ~60% CPU or when feed rebuilds slow down writes</td></tr>
-        <tr><td><strong>Redis / Valkey</strong><span class="svc">ElastiCache</span></td><td>Feeds, hot reel metadata, view/like counters, seat holds, rate-limit buckets, OTPs, BullMQ jobs</td><td>Sub-millisecond reads, atomic <code>INCR</code> and <code>SET NX</code>, and TTLs that release a hold automatically</td><td><span class="pill now">DAY 1</span></td><td>Switch to cluster mode when memory passes 70% or traffic exceeds ~100k ops/s</td></tr>
+        <tr><td><strong>Redis / Valkey</strong><span class="svc">ElastiCache</span></td><td>Feeds, hot reel metadata, view/like counters, seat holds, notification batch windows, rate-limit buckets, OTPs, BullMQ jobs</td><td>Sub-millisecond reads, atomic <code>INCR</code> and <code>SET NX</code>, and TTLs that release a hold automatically</td><td><span class="pill now">DAY 1</span></td><td>Switch to cluster mode when memory passes 70% or traffic exceeds ~100k ops/s</td></tr>
         <tr><td><strong>Cloudflare R2</strong><span class="svc">+ Cloudflare CDN</span></td><td>Raw uploads (private), HLS renditions, thumbnails, avatars</td><td>S3-compatible API with <strong>no egress fees</strong>. For a video app, egress is the largest bill.</td><td><span class="pill now">DAY 1</span></td><td>Doesn't need replacing; it scales with use</td></tr>
         <tr><td><strong>Search</strong><span class="svc">Postgres FTS → Typesense → OpenSearch</span></td><td>Reels by caption/hashtag, places, creators, agencies</td><td>Typo tolerance and geo filters. Kept in sync from Postgres by the indexer, so it's a read copy (CQRS).</td><td><span class="pill">GROWTH</span></td><td>Move off Postgres FTS when you need typo tolerance or search p95 goes over 200 ms</td></tr>
         <tr><td><strong>Analytics</strong><span class="svc">PostHog → ClickHouse</span></td><td>Watch time, completion rate, creator stats, booking funnel</td><td>Columnar storage scans billions of events in seconds and keeps reporting load off Postgres</td><td><span class="pill">GROWTH</span></td><td>Move to ClickHouse when PostHog costs more than ~$300/mo or you need custom creator dashboards</td></tr>
         <tr><td><strong>ScyllaDB</strong><span class="svc">or Cassandra / Keyspaces</span></td><td>Raw like/view/comment events at very large scale</td><td>Designed for very high write volumes (heavy append-only writes)</td><td><span class="pill later">LATER</span></td><td>Only if engagement writes pass ~20k/s or that table nears a billion rows</td></tr>
-        <tr><td><strong>Queue</strong><span class="svc">BullMQ → SQS → Kafka/Redpanda</span></td><td>Transcode jobs, domain events, notifications, payout jobs</td><td>Separates slow work from the request path; failed jobs retry and then go to a DLQ</td><td><span class="pill now">DAY 1</span></td><td>Move to Kafka when 5+ consumers need the same stream or you need to replay events</td></tr>
+        <tr><td><strong>Queue</strong><span class="svc">BullMQ → SQS → Kafka/Redpanda</span></td><td>Transcode jobs, domain events, notifications (batched per group), payout jobs</td><td>Separates slow work from the request path; failed jobs retry and then go to a DLQ</td><td><span class="pill now">DAY 1</span></td><td>Move to Kafka when 5+ consumers need the same stream or you need to replay events</td></tr>
       </tbody>
     </table>
   </div>
@@ -715,6 +829,7 @@ tr.total td.n{font:600 16px var(--display)}
       <dt>Rate limiting (token bucket)</dt><dd>At the edge per IP, and in Redis per user/route. Stricter on OTP and booking.</dd>
       <dt>Load balancing + horizontal autoscaling</dt><dd>ALB across 2 AZs. ECS scales on CPU and request count.</dd>
       <dt>Stateless services</dt><dd>Sessions are JWTs plus a Redis refresh-token store, so any task can serve any request.</dd>
+      <dt>Batching windows + push thresholds</dt><dd>Likes and follows open a 10 s window per group (<code>SET NX</code>). One delayed job writes one grouped notification and pushes only at 1 · 10 · 25 · 50, then doubling.</dd>
     </dl></div>
     <div class="cgroup"><h4>Data</h4><dl>
       <dt>Cache-aside with TTL jitter</dt><dd>Read Redis, fall back to the DB, write back. Delete the key on update.</dd>
@@ -728,6 +843,8 @@ tr.total td.n{font:600 16px var(--display)}
       <dt>Distributed lock with TTL</dt><dd>Redis seat hold that expires on its own after 10 minutes.</dd>
       <dt>Transactional outbox + saga</dt><dd>Events commit in the same transaction as the booking. Failed payments trigger compensating steps.</dd>
       <dt>Retries, backoff, DLQ, circuit breaker</dt><dd>Around Razorpay, SMS and FCM calls, so a slow provider can't take the API down.</dd>
+      <dt>Fail open (availability over consistency)</dt><dd>If Redis or the queue is down, a like still succeeds and only its notification is skipped. Without Redis, like counts are read from and added to the database directly. Money paths do the opposite and fail closed.</dd>
+      <dt>Optimistic UI + idempotent retries</dt><dd>The heart and count change instantly. Fast taps merge into one request carrying the latest choice; blips are retried (PUT/DELETE are idempotent), and a like is undone only if the server refuses it. The 60 s flush recounts from the like rows, so any drift heals.</dd>
       <dt>Multi-AZ + point-in-time recovery</dt><dd>RDS failover in under 2 min. 7–35 days of PITR backups.</dd>
     </dl></div>
     <div class="cgroup"><h4>Media</h4><dl>

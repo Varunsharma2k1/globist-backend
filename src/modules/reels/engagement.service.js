@@ -10,6 +10,7 @@ const Like = require('./like.model');
 const Comment = require('./comment.model');
 const counters = require('./counters');
 const notifications = require('../notifications/notifications.service');
+const { groupEvent } = require('../notifications/grouped');
 
 const PUBLIC_USER = 'name avatar username';
 
@@ -30,15 +31,14 @@ async function like(user, reelId) {
   let likes;
   if (res.upsertedCount) {
     likes = await counters.bump(reel._id, 'likes', 1);
-    notifications.record({ user: reel.user, actor: user._id, type: 'like', reel: reel._id });
+    // Batched: one Redis call here; the inbox row, push and milestone checks
+    // happen once per batch window in a background job (notifications/grouped.js).
+    groupEvent('like', { user: reel.user, actor: user._id, reel: reel._id });
   } else {
-    likes = (await counters.read([reel._id])).get(String(reel._id)).likes; // already liked: just report
-  }
-  if (res.upsertedCount && String(reel.user) !== String(user._id)) {
-    const since = new Date(Date.now() - notifications.TRENDING.windowMs);
-    Like.countDocuments({ reel: reel._id, createdAt: { $gte: since } })
-      .then((recent) => notifications.celebrateLike(reel._id, likes, recent))
-      .catch(() => {});
+    // Already liked: just report. A like from this same person may still be
+    // landing in the counter (rapid double taps), so the live number can lag
+    // for a moment; but they HAVE liked it, so it's at least 1.
+    likes = Math.max(1, (await counters.read([reel._id])).get(String(reel._id))?.likes || 0);
   }
   return { liked: true, likes };
 }

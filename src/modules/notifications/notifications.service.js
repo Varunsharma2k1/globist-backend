@@ -69,23 +69,15 @@ const placeOf = (location) =>
     .trim();
 
 /**
- * Records an in-app notification and sends a push. Never notifies you about
- * your own actions. Likes/follows are de-duplicated (liking, unliking and
- * liking again doesn't spam the owner).
+ * Records a one-off in-app notification and sends a push (comments,
+ * bookings, plans…). Never notifies you about your own actions.
+ *
+ * Likes and follows DON'T come here: they're high-volume, so they're
+ * batched into one grouped row each ("Riya and 24 others…") by grouped.js.
  */
 async function record({ user, actor, type, reel, booking, plan, text = '' }) {
   if (!user || (actor && String(actor) === String(user))) return;
-  const doc = { user, actor, type, reel, booking, plan, text: String(text).slice(0, 200) };
-  if (type === 'like' || type === 'follow') {
-    const res = await Notification.updateOne(
-      { user, actor, type, ...(reel ? { reel } : {}) },
-      { $setOnInsert: doc },
-      { upsert: true }
-    );
-    if (!res.upsertedCount) return; // already notified before
-  } else {
-    await Notification.create(doc);
-  }
+  await Notification.create({ user, actor, type, reel, booking, plan, text: String(text).slice(0, 200) });
   const who = actor ? (await User.findById(actor).select('name').lean())?.name || 'Someone' : 'TripTape';
   const where = reel ? placeOf((await Reel.findById(reel).select('location').lean())?.location) : '';
   notify(user, {
@@ -106,10 +98,13 @@ const MILESTONES = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
 const TRENDING = { windowMs: 60 * 60 * 1000, minLikes: 3, cooldownMs: 24 * 60 * 60 * 1000 };
 
 /**
- * Surprise moments for the tape's owner, checked after each new like:
- * a like milestone ("your Manali tape hit 25 likes") or a burst of likes in
- * the last hour ("taking off 🔥", at most once a day per tape). Both are
- * true facts about their tape, never invented.
+ * Surprise moments for the tape's owner, checked once per batch of likes
+ * (see grouped.js): a like milestone ("your Manali tape hit 25 likes") or a
+ * burst of likes in the last hour ("taking off 🔥", at most once a day per
+ * tape). Both are true facts about their tape, never invented.
+ *
+ * Milestones are inbox-only: the grouped like push ("Riya and 24 others
+ * liked your tape") already buzzes the phone at these moments.
  */
 async function celebrateLike(reelId, likes, recentLikes) {
   const reel = await Reel.findById(reelId).select('user location').lean();
@@ -117,18 +112,17 @@ async function celebrateLike(reelId, likes, recentLikes) {
   const where = placeOf(reel.location);
   const tape = where ? `Your ${where} tape` : 'Your tape';
 
-  if (MILESTONES.includes(likes)) {
-    const text = likes === 1 ? `${tape} just got its first like 🎉` : `${tape} hit ${likes} likes 🎉`;
+  // A batch can jump past several milestones (3 → 12 likes): celebrate the
+  // highest one reached. The upsert makes each milestone happen only once.
+  const milestone = MILESTONES.filter((m) => m <= likes).pop();
+  if (milestone) {
+    const text = milestone === 1 ? `${tape} just got its first like 🎉` : `${tape} hit ${milestone} likes 🎉`;
     const res = await Notification.updateOne(
       { user: reel.user, type: 'milestone', reel: reel._id, text },
       { $setOnInsert: { user: reel.user, type: 'milestone', reel: reel._id, text } },
       { upsert: true }
     );
-    if (res.upsertedCount)
-      notify(reel.user, { title: 'TripTape', body: text, data: { type: 'milestone', reel: String(reel._id) } }).catch(
-        () => {}
-      );
-    return; // one celebration per like is plenty
+    if (res.upsertedCount) return; // one celebration per batch is plenty
   }
 
   if (recentLikes >= TRENDING.minLikes) {
@@ -149,9 +143,12 @@ function recordSafe(n) {
 
 async function list(userId, { limit = 50 } = {}) {
   return Notification.find({ user: userId })
-    .sort({ createdAt: -1 })
+    // Grouped rows (likes/follows) jump back to the top on new activity.
+    // Rows saved before grouping existed have no lastActivityAt: createdAt orders those.
+    .sort({ lastActivityAt: -1, createdAt: -1 })
     .limit(Math.min(Number(limit) || 50, 100))
     .populate('actor', 'name avatar')
+    .populate('actors', 'name avatar') // grouped rows: the latest few people
     .populate('reel', 'thumbnailUrl location')
     .populate({
       path: 'booking',

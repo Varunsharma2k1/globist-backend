@@ -61,7 +61,7 @@ Each module can be built by a different person at the same time. Fill in the own
 | `trips` | Trips & agencies (trips, agencies, regions) | `/api/trips`, `/api/agencies`, `/api/regions` | Mongo | |
 | `booking` | Booking (holds, inventory) | `/api/bookings` | Mongo → **Postgres next** | |
 | `payments` | Payments (Razorpay, webhooks) | `/api/payments` | Mongo → **Postgres next** | |
-| `notifications` | Notifications (push/SMS/email) | `/api/notifications` | queue | |
+| `notifications` | Notifications (push/SMS/email; likes/follows grouped, see below) | `/api/notifications` | Mongo + Redis windows + queue | |
 | `reviews` | Agency reviews (comments; verified-traveller badge from bookings) | `/api/reviews` | Mongo | |
 | `places` | Live map pins (tape counts per location; geocode cache) | `/api/places` | Mongo + geocoder | |
 | `support` | Problem reports from the app | `/api/support` | Mongo | |
@@ -114,6 +114,9 @@ Each module can be built by a different person at the same time. Fill in the own
 - **Counts:** likes, comments and views go to Redis, never `$inc` on the reel document. The worker's flush runs every 60 s and writes them to Mongo.
   - It recounts likes and comments from the `Like`/`Comment` rows, so a drifted count heals itself.
   - Views exist only in Redis until flushed, so a Redis restart can lose up to a minute of views.
+  - **Fail open:** if Redis is down, `counters.read()` serves the reel's Mongo counts and `counters.bump()` falls back to `$inc` on the reel, so a like never fails because of the counter. The next flush recounts from the rows. Dropped view batches are only logged.
+  - A repeat like reports at least 1 (the person has liked it), even if a concurrent bump hasn't landed yet.
+  - **App** (`features/reels/likeSync.js`): the heart and count change instantly. Taps within 400 ms merge into one request (like → unlike sends nothing), there's one request per tape at a time carrying the latest choice, and network/5xx failures retry at 2 s, 5 s, 15 s, 30 s, 60 s and on app foreground. The like is undone only on a 4xx or after ~2 min.
 - **App:** a feed that fits in one page loops as before. A longer one loads the next page 3 reels before the end.
 - **Views:** a tape on screen for 3 s is queued and sent in batches every 10 s to `POST /api/engagement/batch`.
 - **Tests:** `npm test` runs on the in-memory fallback. CI also runs `test/feed*.test.js` on a real Valkey via `TEST_REDIS_URL`.
@@ -147,6 +150,13 @@ Without `pay: true` the legacy instant-confirm flow still runs, so the current a
 - **Rate limits:** login is limited per IP and per email.
 - **App side:** tokens live only in SecureStore (`mobile/src/api/tokenStore.js`), and the API client refreshes them silently.
 - **Rule:** any future password change must call `sessions.revokeAllForUser(userId, { exceptSid })`.
+
+**Notifications (likes & follows grouped)** (`modules/notifications/grouped.js`). Availability over consistency: a like never fails because of its notification.
+1. The like/follow request calls `groupEvent()`: one `SET NX EX` on `notif:window:<user>:<group>`. Only the first event in a window enqueues a `notify-groups` job, delayed `NOTIFY_BATCH_MS` (default 10 s). Errors are swallowed (fail open).
+2. The job deletes the window key, reads the current state (the tape's live like count and newest 3 likers, or today's new followers), and upserts **one** row per `(user, groupKey)` (unique index). The row goes back to unread and to the top (`lastActivityAt`).
+3. A push goes out only when a new threshold is reached: 1, 10, 25, 50, then doubling (100, 200, 400…). `pushedTier` is updated with `WHERE pushedTier < tier`, so a retried job never pushes twice.
+4. Like milestones and "taking off 🔥" are checked here, once per batch, not on every like. Milestones are inbox-only; the grouped push covers that moment.
+5. Groups: likes per tape (`like:<reelId>`), follows per UTC day (`follow:<yyyy-mm-dd>`). Comments, bookings and plans stay one row each (`record()`).
 
 **Chat**: Socket.IO at `/socket.io`, with JWT in `auth.token` and per-user rooms. The Redis adapter switches on with `REDIS_URL`, so it works across many instances. Offline recipients get an FCM push.
 

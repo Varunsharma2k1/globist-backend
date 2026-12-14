@@ -32,8 +32,25 @@ const notificationSchema = new mongoose.Schema(
     plan: { type: mongoose.Schema.Types.ObjectId, ref: 'Plan' }, // plan_*: which group plan
     text: { type: String, maxlength: 200, default: '' }, // comment preview / booking title
     read: { type: Boolean, default: false },
+
+    // ── Grouped notifications (likes, follows), see grouped.js ──
+    // One row stands for many people: "Riya and 24 others liked your tape".
+    groupKey: { type: String }, // e.g. "like:<reelId>"; unset = an ordinary one-off notification
+    count: { type: Number, default: 1 }, // how many people the row stands for
+    actors: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], // the latest few, newest first
+    pushedTier: { type: Number, default: 0 }, // highest threshold (1, 10, 25…) already pushed
+
+    // When something last happened. A group is bumped to the top of the
+    // inbox on new activity, so the list sorts by this, not by createdAt.
+    lastActivityAt: { type: Date, default: Date.now },
   },
   { timestamps: true }
+);
+notificationSchema.index({ user: 1, lastActivityAt: -1 }); // the inbox list
+// At most one row per group per person; ordinary notifications have no groupKey.
+notificationSchema.index(
+  { user: 1, groupKey: 1 },
+  { unique: true, partialFilterExpression: { groupKey: { $type: 'string' } } }
 );
 notificationSchema.index({ user: 1, createdAt: -1 });
 notificationSchema.index({ user: 1, read: 1 });

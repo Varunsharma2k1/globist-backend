@@ -3,7 +3,7 @@ const { HttpError } = require('../../shared/http');
 const Follow = require('./follow.model');
 const User = require('./user.model');
 const Reel = require('../reels/reel.model');
-const notifications = require('../notifications/notifications.service');
+const { groupEvent } = require('../notifications/grouped');
 
 const PUBLIC_USER = 'name avatar role explorerTier';
 
@@ -42,7 +42,8 @@ async function follow(viewer, userId) {
     { $setOnInsert: { follower: viewer._id, following: userId } },
     { upsert: true }
   );
-  notifications.record({ user: userId, actor: viewer._id, type: 'follow' });
+  // Batched into one "Riya and 4 others started following you" row per day.
+  groupEvent('follow', { user: userId, actor: viewer._id });
   return { isFollowing: true, ...(await counts(userId)) };
 }
 

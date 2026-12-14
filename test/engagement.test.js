@@ -6,6 +6,7 @@ process.env.SEED_ON_EMPTY = 'false';
 process.env.MONGO_URI = '';
 process.env.REDIS_URL = '';
 process.env.RATE_LIMIT_AUTH_MAX = '1000';
+process.env.NOTIFY_BATCH_MS = '10'; // grouped notifications: a 10 ms batch window instead of 10 s
 
 const app = require('../src/app');
 const { connectDB, disconnectDB } = require('../src/infra/mongo');
@@ -13,6 +14,10 @@ const Reel = require('../src/modules/reels/reel.model');
 const Like = require('../src/modules/reels/like.model');
 const Notification = require('../src/modules/notifications/notification.model');
 const { flushCounters } = require('../src/modules/engagement/engagement.service');
+const { QUEUES, registerWorker } = require('../src/infra/queue');
+const { processGroupJob, tierFor } = require('../src/modules/notifications/grouped');
+// The server registers its job handlers at startup; tests only load the app.
+registerWorker(QUEUES.NOTIFY_GROUPS, processGroupJob);
 // Counts live in Redis first; Mongo catches up on the worker's flush (every 60 s).
 const savedReel = async (id) => {
   await flushCounters();
@@ -70,7 +75,7 @@ test('likes count each person once, survive repeats, and notify the owner once',
   assert.equal((await call('DELETE', `/reels/${id}/like`, null, fan.token)).data.likes, 0);
   assert.equal((await savedReel(id)).likes, 0);
   await call('PUT', `/reels/${id}/like`, null, fan.token); // like again
-  await sleep(50);
+  await sleep(300); // grouped notifications are written by a batch job, a moment later
   assert.equal(await Notification.countDocuments({ user: owner.user._id, type: 'like' }), 1);
 
   // Feeds never expose who liked what.
@@ -106,7 +111,7 @@ test('notifications list, unread count and mark read; nothing for your own actio
   await call('POST', `/users/${me.user._id}/follow`, null, them.token);
   const mine = await Reel.create({ user: me.user._id, caption: 'x', location: 'Goa', mediaUrl: 'https://x/c.mp4' });
   await call('PUT', `/reels/${mine._id}/like`, null, me.token); // own like: no notification
-  await sleep(50);
+  await sleep(300); // the follow is batched, so its row appears a moment later
 
   const list = (await call('GET', '/notifications', null, me.token)).data;
   assert.deepEqual(
@@ -145,4 +150,69 @@ test('surprise moments: first-like milestone, then trending after a burst (once)
   );
   assert.equal(trending.length, 1, 'trending fires once, not on every like');
   assert.match(trending[0].text, /^Your Manali tape is taking off 🔥 \d likes in the last hour$/);
+});
+
+test('push thresholds: 1, 10, 25, 50, then doubling', () => {
+  const cases = { 0: 0, 1: 1, 9: 1, 10: 10, 24: 10, 25: 25, 49: 25, 50: 50, 99: 50, 100: 100, 199: 100, 200: 200, 450: 400 };
+  for (const [count, tier] of Object.entries(cases)) assert.equal(tierFor(Number(count)), tier, `count ${count}`);
+});
+
+test('likes are grouped: one row "X and N others", bumped and unread again on new likes', async () => {
+  const owner = await newUser();
+  const fans = [await newUser(), await newUser(), await newUser()];
+  const reel = await Reel.create({ user: owner.user._id, caption: 'x', location: 'Goa', mediaUrl: 'https://x/g.mp4' });
+  const id = String(reel._id);
+
+  // Three likes inside one batch window → one row.
+  await Promise.all(fans.map((f) => call('PUT', `/reels/${id}/like`, null, f.token)));
+  await sleep(100);
+  let rows = await Notification.find({ user: owner.user._id, type: 'like' }).lean();
+  assert.equal(rows.length, 1, 'one grouped row, not one per like');
+  assert.equal(rows[0].count, 3);
+  assert.equal(rows[0].actors.length, 3);
+  assert.equal(rows[0].pushedTier, 1, 'first push at 1 like; the next only at 10');
+
+  // Owner reads it; a new like later bumps the same row and makes it unread.
+  await call('POST', '/notifications/read', null, owner.token);
+  const late = await newUser();
+  await call('PUT', `/reels/${id}/like`, null, late.token);
+  await sleep(100);
+  rows = await Notification.find({ user: owner.user._id, type: 'like' }).lean();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].count, 4);
+  assert.equal(rows[0].read, false);
+  assert.equal(String(rows[0].actor), String(late.user._id), 'newest liker shown first');
+
+  const list = (await call('GET', '/notifications', null, owner.token)).data;
+  const likeRow = list.find((x) => x.type === 'like');
+  assert.equal(likeRow.count, 4);
+  assert.equal(likeRow.actors[0].name, late.user.name);
+});
+
+test('fail open: with Redis down, likes still succeed and counts come from Mongo', async () => {
+  const { cache } = require('../src/infra/redis');
+  const owner = await newUser();
+  const fan = await newUser();
+  const reel = await Reel.create({ user: owner.user._id, caption: 'x', location: 'Ooty', mediaUrl: 'https://x/o.mp4' });
+  const id = String(reel._id);
+
+  // Simulate a Redis outage: every counter command fails.
+  const saved = { hashGetMany: cache.hashGetMany, hashIncr: cache.hashIncr };
+  const down = async () => {
+    throw new Error('Redis down (simulated)');
+  };
+  cache.hashGetMany = down;
+  cache.hashIncr = down;
+  try {
+    const res = await call('PUT', `/reels/${id}/like`, null, fan.token);
+    assert.equal(res.status, 200, 'the like is not lost because Redis is down');
+    assert.equal(res.data.likes, 1, 'counted with $inc on the reel in Mongo');
+    assert.equal(await Like.countDocuments({ reel: id }), 1);
+    const list = await call('GET', `/reels/user/${owner.user._id}`);
+    assert.equal(list.status, 200, 'feeds still load, with Mongo counts');
+  } finally {
+    Object.assign(cache, saved);
+  }
+  // Redis is back: the flush recounts from the Like rows (the truth).
+  assert.equal((await savedReel(id)).likes, 1);
 });

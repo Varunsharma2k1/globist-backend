@@ -13,6 +13,7 @@ const redis = require('../infra/redis');
 const { QUEUES, registerWorker, enqueue, schedule } = require('../infra/queue');
 const { processTranscodeJob } = require('../modules/media/transcode.job');
 const { processNotifyJob } = require('../modules/notifications/notifications.service');
+const { processGroupJob } = require('../modules/notifications/grouped');
 const { flushCounters } = require('../modules/engagement/engagement.service');
 const payments = require('../modules/payments/payments.service');
 const bookings = require('../modules/booking/booking.service');
@@ -47,6 +48,7 @@ let newsTimer = null;
 const PROCESSORS = {
   [QUEUES.TRANSCODE]: { handler: processTranscodeJob, concurrency: 1 }, // FFmpeg is CPU-heavy
   [QUEUES.NOTIFY]: { handler: processNotifyJob, concurrency: 5 },
+  [QUEUES.NOTIFY_GROUPS]: { handler: processGroupJob, concurrency: 5 }, // batched likes/follows
   [QUEUES.EVENTS]: { handler: processEventJob, concurrency: 2 },
   [QUEUES.COUNTERS]: { handler: processCountersJob, concurrency: 1 },
   [QUEUES.HUB_NEWS]: { handler: hubNews.processJob, concurrency: 2 },
