@@ -145,6 +145,17 @@ const env = {
     // Also keep every non-live state's guide warm (else: filled when first opened).
     prewarmAll: bool('HUB_NEWS_PREWARM_ALL', false),
   },
+  // Daily "Did you know?" facts + Question of the day: Claude (with web
+  // search) writes a new set every day at 6 AM IST, using ANTHROPIC_API_KEY.
+  // Off without the key, or with DAILY_AI_ENABLED=false: the app then shows
+  // the evergreen rotation. ~1 Claude call a day.
+  daily: {
+    aiEnabled: bool('DAILY_AI_ENABLED', true),
+    model: str('DAILY_AI_MODEL', 'claude-opus-5-5'),
+  },
+  // Admin-only content routes (add/edit facts and questions) take this in the
+  // X-Admin-Key header. Unset = those routes are closed.
+  admin: { apiKey: str('ADMIN_API_KEY') },
   // Demo data (fake agencies/trips + demo logins). Never in production.
   // Off by default: no demo data unless someone sets SEED_ON_EMPTY=true locally.
   seedOnEmpty: !isProd && bool('SEED_ON_EMPTY', false),
@@ -158,6 +169,8 @@ env.auth.accessTtl = env.auth.accessTtlSec; // jsonwebtoken takes seconds
 const s = env.storage;
 env.features = {
   hubNews: Boolean(env.hubNews.apiKey) && bool('HUB_NEWS_ENABLED', true),
+  dailyAi: Boolean(env.hubNews.apiKey) && env.daily.aiEnabled,
+  adminApi: env.admin.apiKey.length >= 16,
   googleSignIn: env.auth.googleClientIds.length > 0,
   jwtSecret: env.auth.jwtSecret !== 'triptape-dev-secret',
   mongo: Boolean(env.mongo.uri),

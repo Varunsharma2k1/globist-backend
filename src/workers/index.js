@@ -19,6 +19,7 @@ const payments = require('../modules/payments/payments.service');
 const bookings = require('../modules/booking/booking.service');
 const ratings = require('../modules/reviews/ratings.service');
 const hubNews = require('../modules/regionHub/hubNews/newsJob');
+const dailyAi = require('../modules/daily/ai/dailyJob');
 const heartbeat = require('./heartbeat');
 
 const MAINTENANCE_EVERY_MS = 60 * 1000;
@@ -38,6 +39,8 @@ async function processCountersJob() {
   const nudged = await ratings.nudgeFinishedTrips();
   await bookings.refreshNextDepartures();
   await heartbeat.beat().catch(() => {}); // "the worker is alive", for /api/health/deps
+  // Today's AI facts + question, from 6 AM IST (a cheap check once it's done).
+  dailyAi.ensureToday().catch(() => {});
   if (flushed || expired || completed || nudged) logger.debug('maintenance', { flushed, expired, completed, nudged });
 }
 

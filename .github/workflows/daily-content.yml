@@ -1,0 +1,40 @@
+# Wakes the API at 06:00 IST and asks it to write today's "Did you know?"
+# facts and Question of the day (Claude + web search). The server also does
+# this on its own (worker tick, or the first Home visit after 6 AM), so this
+# is a belt-and-braces trigger, mainly for a free-plan server that sleeps.
+#
+# Setup (once): repo Settings → Secrets and variables → Actions
+#   secret   ADMIN_API_KEY  same value as ADMIN_API_KEY on Render
+#   variable API_URL        optional, defaults to https://triptape-api.onrender.com
+# Run it by hand from the Actions tab too (tick "force" to replace today's set).
+name: Daily content (6 AM IST)
+
+on:
+  schedule:
+    - cron: '30 0 * * *' # 00:30 UTC = 06:00 IST (GitHub may start it a few minutes late)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Replace today's set even if it already exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Ask the API to write today's set
+        env:
+          ADMIN_API_KEY: ${{ secrets.ADMIN_API_KEY }}
+          API_URL: ${{ vars.API_URL || 'https://triptape-api.onrender.com' }}
+          FORCE: ${{ inputs.force && '1' || '0' }}
+        run: |
+          if [ -z "$ADMIN_API_KEY" ]; then echo "::warning::ADMIN_API_KEY secret not set, skipping"; exit 0; fi
+          # A sleeping free-plan server takes up to a minute to wake: retry.
+          curl --fail-with-body --silent --show-error --retry 5 --retry-delay 30 --retry-all-errors \
+            --max-time 600 -X POST -H "X-Admin-Key: $ADMIN_API_KEY" \
+            "$API_URL/api/daily/admin/refresh?force=$FORCE" | head -c 2000

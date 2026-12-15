@@ -35,6 +35,9 @@ module.exports = [
   ['/api/support', require('./support/support.routes')],
   ['/api/communities', require('./communities/communities.routes')],
   ['/api/plans', require('./plans/plans.routes')],
+  ['/api/facts', require('./daily/daily.routes').facts], // "Did you know?" on Home
+  ['/api/questions', require('./daily/daily.routes').questions], // Question of the day
+  ['/api/daily', require('./daily/daily.routes').daily], // admin: run the 6 AM AI job now
   ['/j', require('./plans/joinPage')], // invite link web fallback (not under /api)
   ['/p', require('./booking/passJoinPage')], // pass link web fallback
 ];

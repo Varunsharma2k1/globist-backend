@@ -1,0 +1,138 @@
+[
+  {
+    "key": "monsoon-trek",
+    "question": "Best monsoon trek?",
+    "options": [
+      {
+        "id": "vof",
+        "name": "Valley of Flowers",
+        "where": "Chamoli, UK",
+        "regionKey": "uttarakhand",
+        "imageKey": "valley-of-flowers"
+      },
+      {
+        "id": "hampta",
+        "name": "Hampta Pass",
+        "where": "Manali, HP",
+        "regionKey": "himachal-pradesh",
+        "imageKey": "manali"
+      },
+      {
+        "id": "kheerganga",
+        "name": "Kheerganga",
+        "where": "Kasol, HP",
+        "regionKey": "himachal-pradesh",
+        "imageKey": "kasol"
+      },
+      {
+        "id": "khaliya",
+        "name": "Khaliya Top",
+        "where": "Munsiyari, UK",
+        "regionKey": "uttarakhand",
+        "imageKey": "uttarakhand-ridges"
+      }
+    ]
+  },
+  {
+    "key": "first-snow",
+    "question": "Where would you see your first snow?",
+    "options": [
+      {
+        "id": "kedarkantha",
+        "name": "Kedarkantha",
+        "where": "Uttarkashi, UK",
+        "regionKey": "uttarakhand",
+        "imageKey": "kedarkantha-peak"
+      },
+      {
+        "id": "spiti",
+        "name": "Spiti Valley",
+        "where": "Lahaul-Spiti, HP",
+        "regionKey": "himachal-pradesh",
+        "imageKey": "spiti-snow"
+      },
+      {
+        "id": "auli",
+        "name": "Auli",
+        "where": "Chamoli, UK",
+        "regionKey": "uttarakhand",
+        "imageKey": "auli"
+      },
+      {
+        "id": "kalpa",
+        "name": "Kalpa",
+        "where": "Kinnaur, HP",
+        "regionKey": "himachal-pradesh",
+        "imageKey": "kalpa-kinnaur"
+      }
+    ]
+  },
+  {
+    "key": "slow-week",
+    "question": "One slow week off the grid. Where?",
+    "options": [
+      {
+        "id": "jibhi",
+        "name": "Jibhi",
+        "where": "Kullu, HP",
+        "regionKey": "himachal-pradesh",
+        "imageKey": "jibhi"
+      },
+      {
+        "id": "munsiyari",
+        "name": "Munsiyari",
+        "where": "Pithoragarh, UK",
+        "regionKey": "uttarakhand",
+        "imageKey": "munsiyari-panchachuli"
+      },
+      {
+        "id": "bir",
+        "name": "Bir",
+        "where": "Kangra, HP",
+        "regionKey": "himachal-pradesh",
+        "imageKey": "bir-billing"
+      },
+      {
+        "id": "kalpa",
+        "name": "Kalpa",
+        "where": "Kinnaur, HP",
+        "regionKey": "himachal-pradesh",
+        "imageKey": "kalpa-kinnaur"
+      }
+    ]
+  },
+  {
+    "key": "weekend-from-delhi",
+    "question": "Best weekend escape from Delhi?",
+    "options": [
+      {
+        "id": "rishikesh",
+        "name": "Rishikesh",
+        "where": "Dehradun, UK",
+        "regionKey": "uttarakhand",
+        "imageKey": "rishikesh-ganges"
+      },
+      {
+        "id": "nainital",
+        "name": "Nainital",
+        "where": "Nainital, UK",
+        "regionKey": "uttarakhand",
+        "imageKey": "nainital"
+      },
+      {
+        "id": "kasol",
+        "name": "Kasol",
+        "where": "Kullu, HP",
+        "regionKey": "himachal-pradesh",
+        "imageKey": "kasol"
+      },
+      {
+        "id": "shimla",
+        "name": "Shimla",
+        "where": "Shimla, HP",
+        "regionKey": "himachal-pradesh",
+        "imageKey": "shimla"
+      }
+    ]
+  }
+]

@@ -54,6 +54,12 @@ services:
         sync: false
       - key: SENTRY_DSN
         sync: false
+      # Claude: live region news + the daily facts / Question of the day.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # X-Admin-Key for adding facts/questions and the 6 AM refresh trigger.
+      - key: ADMIN_API_KEY
+        sync: false
 
   # Redis for everything shared between servers. `noeviction` because the job
   # queue lives here too: when memory is full Redis must refuse new writes,
@@ -110,3 +116,5 @@ services:
         fromService: { type: web, name: triptape-api, envVarKey: CDN_BASE_URL }
       - key: SENTRY_DSN
         fromService: { type: web, name: triptape-api, envVarKey: SENTRY_DSN }
+      - key: ANTHROPIC_API_KEY
+        fromService: { type: web, name: triptape-api, envVarKey: ANTHROPIC_API_KEY }

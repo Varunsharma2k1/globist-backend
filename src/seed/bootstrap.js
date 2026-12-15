@@ -4,6 +4,7 @@ const User = require('../modules/users/user.model');
 const seedDatabase = require('./seed');
 const { ensureDemoAccounts } = require('./demoAccounts');
 const { ensureHubContent } = require('../modules/regionHub/hubContent');
+const { ensureDailyContent } = require('../modules/daily/daily.content');
 const { syncAllAgencyRatings } = require('../modules/reviews/ratings.service');
 const logger = require('../infra/logger');
 
@@ -20,6 +21,8 @@ async function bootstrapData() {
   // Curated Region Hub content, every environment (after the seed, so it can
   // backfill the seeded regions and tapes).
   await ensureHubContent();
+  // Starter facts + questions (insert-only: admin edits are never overwritten).
+  await ensureDailyContent();
   // Ratings shown anywhere come only from real travellers (no seeded numbers).
   await syncAllAgencyRatings().catch((err) => logger.warn('[ratings] sync failed', { err: err.message }));
 }
