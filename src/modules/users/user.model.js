@@ -51,6 +51,8 @@ const userSchema = new mongoose.Schema(
     // The last business phone this account proved it owns (by OTP).
     agencyVerifiedPhone: { type: String, select: false },
     // FCM device tokens for push (notifications module owns these).
+    // Question of the day: days in a row this account has voted (content days, see daily/day.js).
+    qotdStreak: { count: { type: Number, default: 0 }, lastDay: { type: String, default: null } },
     deviceTokens: [{ token: String, platform: { type: String, enum: ['android', 'ios', 'web'] }, updatedAt: Date }],
   },
   { timestamps: true }

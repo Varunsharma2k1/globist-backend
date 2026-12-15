@@ -111,7 +111,10 @@ test('full flow: create, invite, join, shortlist, vote, chat, decide', async () 
   assert.equal((await call('POST', '/api/plans/join', { token: inv.data.token }, b.token)).data.joined, true);
   assert.equal((await call('POST', '/api/plans/join', { token: inv.data.token }, b.token)).data.joined, false);
   // Notifications are saved fire-and-forget, so give it a moment instead of expecting it instantly.
-  assert.ok(await eventually(() => Notification.exists({ user: a.user._id, type: 'plan_joined' })), 'owner told someone joined');
+  assert.ok(
+    await eventually(() => Notification.exists({ user: a.user._id, type: 'plan_joined' })),
+    'owner told someone joined'
+  );
 
   // Shortlist + votes.
   assert.equal(

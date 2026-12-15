@@ -1,0 +1,292 @@
+[
+  {
+    "key": "rishikesh-beatles",
+    "imageKey": "rishikesh-ganges",
+    "category": "History",
+    "hook": "The Beatles wrote dozens of songs here in 1968",
+    "title": "The Beatles wrote much of the White Album by the Ganga",
+    "place": "Rishikesh",
+    "regionKey": "uttarakhand",
+    "where": "Uttarakhand",
+    "story": [
+      "In February 1968, John, Paul, George and Ringo flew to Rishikesh to study meditation at Maharishi Mahesh Yogi’s ashram on the east bank of the Ganga.",
+      "With no TV, no press and mostly acoustic guitars, they wrote dozens of songs in a few weeks. Many ended up on the White Album, including “Blackbird” and “Dear Prudence”.",
+      "The ashram was abandoned for years. Today it’s open to visitors as the “Beatles Ashram”, its walls covered in murals, a short walk from Ram Jhula."
+    ],
+    "quick": [
+      {
+        "label": "Best time",
+        "value": "Oct–Mar"
+      },
+      {
+        "label": "Altitude",
+        "value": "~370 m"
+      },
+      {
+        "label": "From Delhi",
+        "value": "~6 h"
+      }
+    ]
+  },
+  {
+    "key": "hikkim-post-office",
+    "imageKey": "spiti-snow",
+    "category": "Geography",
+    "hook": "The world’s highest post office is in Spiti",
+    "title": "You can post a letter from about 4,400 m in Hikkim",
+    "place": "Hikkim, Spiti",
+    "regionKey": "himachal-pradesh",
+    "where": "Himachal Pradesh",
+    "story": [
+      "Hikkim, a tiny village above Kaza, has what is often called the highest post office in the world, at about 4,400 m.",
+      "It opened in 1983, and the same local postmaster ran it for decades. Letters go down to Kaza on foot, and the office closes when winter snow cuts the village off.",
+      "Travellers make the trip just to mail a postcard home with the Hikkim postmark."
+    ],
+    "quick": [
+      {
+        "label": "Best time",
+        "value": "Jun–Sep"
+      },
+      {
+        "label": "Altitude",
+        "value": "~4,400 m"
+      },
+      {
+        "label": "From Kaza",
+        "value": "~45 min"
+      }
+    ]
+  },
+  {
+    "key": "valley-of-flowers-found",
+    "imageKey": "valley-of-flowers",
+    "category": "Discovery",
+    "hook": "Lost mountaineers found this valley by accident",
+    "title": "Valley of Flowers was found by climbers who lost their way",
+    "place": "Valley of Flowers",
+    "regionKey": "uttarakhand",
+    "where": "Uttarakhand",
+    "story": [
+      "In 1931, British mountaineer Frank Smythe and his team were coming back from climbing Kamet when they lost their way and walked into a valley carpeted in flowers.",
+      "Smythe returned years later and wrote the book “The Valley of Flowers”, which made the place famous.",
+      "It is now a national park and, with Nanda Devi, a UNESCO World Heritage Site. It opens only in the summer months, when hundreds of kinds of flowers bloom."
+    ],
+    "quick": [
+      {
+        "label": "Best time",
+        "value": "Jul–Aug"
+      },
+      {
+        "label": "Altitude",
+        "value": "~3,600 m"
+      },
+      {
+        "label": "Open",
+        "value": "Jun–Oct"
+      }
+    ]
+  },
+  {
+    "key": "panchachuli-hearths",
+    "imageKey": "munsiyari-panchachuli",
+    "category": "Legend",
+    "hook": "Five peaks said to be the Pandavas’ last stoves",
+    "title": "Panchachuli means “five cooking hearths”",
+    "place": "Munsiyari",
+    "regionKey": "uttarakhand",
+    "where": "Uttarakhand",
+    "story": [
+      "From Munsiyari you can see the five snow peaks of Panchachuli lined up across the valley.",
+      "Legend says the Pandavas cooked their last meal here, on five hearths, before setting out for heaven. The name comes from “panch” (five) and “chuli” (hearth).",
+      "At sunrise the peaks turn gold one after another, which is why people wake up early in Munsiyari."
+    ],
+    "quick": [
+      {
+        "label": "Best time",
+        "value": "Mar–Jun"
+      },
+      {
+        "label": "Altitude",
+        "value": "~2,200 m"
+      },
+      {
+        "label": "Peaks",
+        "value": "5"
+      }
+    ]
+  },
+  {
+    "key": "kinner-kailash-rock",
+    "imageKey": "kalpa-kinnaur",
+    "category": "Nature",
+    "hook": "A rock here is said to change colour all day",
+    "title": "The Kinner Kailash rock is said to change colour from dawn to dusk",
+    "place": "Kalpa",
+    "regionKey": "himachal-pradesh",
+    "where": "Himachal Pradesh",
+    "story": [
+      "Across the valley from Kalpa rises the Kinner Kailash range, sacred to the people of Kinnaur.",
+      "Near its top stands a tall, narrow rock worshipped as a Shiva lingam. People say it changes colour as the sun moves across the sky.",
+      "Pilgrims walk the Kinner Kailash parikrama around it in summer, one of the hardest pilgrim treks in Himachal."
+    ],
+    "quick": [
+      {
+        "label": "Best time",
+        "value": "Apr–Jun"
+      },
+      {
+        "label": "Altitude",
+        "value": "~2,900 m"
+      },
+      {
+        "label": "From Shimla",
+        "value": "~8 h"
+      }
+    ]
+  },
+  {
+    "key": "bir-world-cup",
+    "imageKey": "bir-billing",
+    "category": "Adventure",
+    "hook": "India’s first Paragliding World Cup flew from here",
+    "title": "Bir Billing hosted India’s first Paragliding World Cup",
+    "place": "Bir Billing",
+    "regionKey": "himachal-pradesh",
+    "where": "Himachal Pradesh",
+    "story": [
+      "Pilots take off from Billing, high on a grassy ridge, and land in the Tibetan settlement of Bir about a thousand metres below.",
+      "In 2015 it hosted the Paragliding World Cup, the first time the event came to India.",
+      "You don’t need to be a pilot: tandem flights with a licensed pilot run most of the year."
+    ],
+    "quick": [
+      {
+        "label": "Best time",
+        "value": "Oct–Nov"
+      },
+      {
+        "label": "Take-off",
+        "value": "~2,400 m"
+      },
+      {
+        "label": "Flight",
+        "value": "15–30 min"
+      }
+    ]
+  },
+  {
+    "key": "shimla-tunnels",
+    "imageKey": "shimla",
+    "category": "History",
+    "hook": "The toy train to Shimla runs through 100+ tunnels",
+    "title": "The Kalka–Shimla toy train passes through more than 100 tunnels",
+    "place": "Shimla",
+    "regionKey": "himachal-pradesh",
+    "where": "Himachal Pradesh",
+    "story": [
+      "Shimla was the summer capital of British India, and in 1903 a narrow-gauge railway was built to reach it from Kalka.",
+      "The line climbs through more than 100 tunnels and over hundreds of bridges in under 100 km.",
+      "It is a UNESCO World Heritage Site, and the ride still takes around five hours."
+    ],
+    "quick": [
+      {
+        "label": "Best time",
+        "value": "Mar–Jun"
+      },
+      {
+        "label": "Altitude",
+        "value": "~2,200 m"
+      },
+      {
+        "label": "Train",
+        "value": "~5 h"
+      }
+    ]
+  },
+  {
+    "key": "nainital-eye",
+    "imageKey": "nainital",
+    "category": "Legend",
+    "hook": "This lake is said to be shaped like an eye",
+    "title": "Nainital is named after the eye of Sati",
+    "place": "Nainital",
+    "regionKey": "uttarakhand",
+    "where": "Uttarakhand",
+    "story": [
+      "Legend says that when Shiva carried Sati’s body across the land, her eyes fell here and formed the lake. “Naina” means eye, and “tal” means lake.",
+      "The Naina Devi temple on the north shore is one of the Shakti Peeths.",
+      "Look at the lake from Snow View or Tiffin Top and you can see why the name stuck."
+    ],
+    "quick": [
+      {
+        "label": "Best time",
+        "value": "Mar–Jun"
+      },
+      {
+        "label": "Altitude",
+        "value": "~2,000 m"
+      },
+      {
+        "label": "From Delhi",
+        "value": "~7 h"
+      }
+    ]
+  },
+  {
+    "key": "auli-ropeway",
+    "imageKey": "auli",
+    "category": "Travel",
+    "hook": "One of Asia’s longest cable cars ends here",
+    "title": "The Joshimath–Auli ropeway is one of Asia’s longest",
+    "place": "Auli",
+    "regionKey": "uttarakhand",
+    "where": "Uttarakhand",
+    "story": [
+      "A gondola runs about 4 km from Joshimath up to the ski slopes of Auli, among the longest cable cars in Asia.",
+      "On the way up you see Nanda Devi, one of India’s highest peaks.",
+      "In winter Auli is one of India’s best-known ski spots. In summer the same slopes are green meadows."
+    ],
+    "quick": [
+      {
+        "label": "Best time",
+        "value": "Jan–Mar"
+      },
+      {
+        "label": "Altitude",
+        "value": "~2,800 m"
+      },
+      {
+        "label": "Ropeway",
+        "value": "~4 km"
+      }
+    ]
+  },
+  {
+    "key": "kasol-mini-israel",
+    "imageKey": "kasol",
+    "category": "Culture",
+    "hook": "Cafés here put up their menus in Hebrew",
+    "title": "Kasol is nicknamed “Mini Israel”",
+    "place": "Kasol",
+    "regionKey": "himachal-pradesh",
+    "where": "Himachal Pradesh",
+    "story": [
+      "So many Israeli travellers come to Kasol, many after their army service, that the village got the nickname “Mini Israel”.",
+      "Many cafés have signs and menus in Hebrew, and you can find shakshuka and falafel next to rajma chawal.",
+      "Kasol is also the start of treks up the Parvati valley to Kheerganga and Tosh."
+    ],
+    "quick": [
+      {
+        "label": "Best time",
+        "value": "Mar–Jun"
+      },
+      {
+        "label": "Altitude",
+        "value": "~1,600 m"
+      },
+      {
+        "label": "From Bhuntar",
+        "value": "~1 h"
+      }
+    ]
+  }
+]

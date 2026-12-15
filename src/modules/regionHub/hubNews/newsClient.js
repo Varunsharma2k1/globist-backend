@@ -23,7 +23,12 @@ const searchTool = (regionName) => ({
   type: 'web_search_20260209',
   name: 'web_search',
   max_uses: MAX_SEARCHES,
-  user_location: { type: 'approximate', region: regionName, country: 'IN', timezone: 'Asia/Kolkata' },
+  user_location: {
+    type: 'approximate',
+    ...(regionName ? { region: regionName } : {}),
+    country: 'IN',
+    timezone: 'Asia/Kolkata',
+  },
 });
 
 /** URLs from web_search_tool_result blocks (an error result is an object, not a list). */
@@ -45,13 +50,13 @@ const finalText = (content) =>
 
 class NewsRefusedError extends Error {}
 
-async function askClaude({ system, prompt, regionName }) {
+async function askClaude({ system, prompt, regionName, model }) {
   const messages = [{ role: 'user', content: prompt }];
   const urls = new Set();
   const usage = { input: 0, output: 0, searches: 0 };
   for (let turn = 0; turn <= MAX_CONTINUES; turn++) {
     const res = await getClient().beta.messages.create({
-      model: env.hubNews.model,
+      model: model || env.hubNews.model,
       max_tokens: 16000,
       system,
       messages,

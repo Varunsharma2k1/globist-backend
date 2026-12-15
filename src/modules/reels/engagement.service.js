@@ -97,10 +97,14 @@ function parseCursor(raw) {
 
 /** Mongo filter for "older than the cursor" (newest-first lists). */
 const olderThan = (c) =>
-  c.id ? { $or: [{ createdAt: { $lt: c.at } }, { createdAt: c.at, _id: { $lt: c.id } }] } : { createdAt: { $lt: c.at } };
+  c.id
+    ? { $or: [{ createdAt: { $lt: c.at } }, { createdAt: c.at, _id: { $lt: c.id } }] }
+    : { createdAt: { $lt: c.at } };
 /** …and "newer than the cursor" (oldest-first lists, i.e. replies). */
 const newerThan = (c) =>
-  c.id ? { $or: [{ createdAt: { $gt: c.at } }, { createdAt: c.at, _id: { $gt: c.id } }] } : { createdAt: { $gt: c.at } };
+  c.id
+    ? { $or: [{ createdAt: { $gt: c.at } }, { createdAt: c.at, _id: { $gt: c.id } }] }
+    : { createdAt: { $gt: c.at } };
 
 /** Adds `likedByMe` to each comment, with one query for the whole page. */
 async function withLikedByMe(comments, viewerId) {
@@ -173,7 +177,13 @@ async function addComment(user, reelId, rawText, { parentId, clientId } = {}) {
 
   let comment;
   try {
-    comment = await Comment.create({ reel: reel._id, user: user._id, text, parent: parent?._id || null, clientId: key });
+    comment = await Comment.create({
+      reel: reel._id,
+      user: user._id,
+      text,
+      parent: parent?._id || null,
+      clientId: key,
+    });
   } catch (err) {
     // Two copies of the same retry raced each other: the other one won. Return it.
     if (err.code !== 11000 || !key) throw err;
@@ -225,7 +235,8 @@ async function deleteComment(user, commentId) {
 }
 
 async function commentOrThrow(commentId) {
-  if (typeof commentId !== 'string' || !mongoose.isValidObjectId(commentId)) throw new HttpError(400, 'Invalid comment');
+  if (typeof commentId !== 'string' || !mongoose.isValidObjectId(commentId))
+    throw new HttpError(400, 'Invalid comment');
   const comment = await Comment.findById(commentId).select('user reel likes').lean();
   if (!comment) throw new HttpError(404, 'Comment not found');
   return comment;
