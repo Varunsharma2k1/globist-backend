@@ -21,11 +21,14 @@ const feed = require('../feed/feed.service');
 // `maxrate` (kbit/s) caps the bitrate on busy shots (see X264 below).
 // The biggest one the upload allows is the file the app plays; Instagram
 // plays reels at 1080×1920 too.
+// The caps are generous for travel video: waves, leaves, crowds and fast
+// pans are the hardest shots to encode, and a low cap turns them to mush.
+// Calm shots stay far below the cap anyway (CRF decides, see X264).
 const RENDITIONS = [
   { name: '240p', short: 240, maxrate: 500 },
-  { name: '480p', short: 480, maxrate: 1500 },
-  { name: '720p', short: 720, maxrate: 3500 },
-  { name: '1080p', short: 1080, maxrate: 6000 },
+  { name: '480p', short: 480, maxrate: 2000 },
+  { name: '720p', short: 720, maxrate: 4500 },
+  { name: '1080p', short: 1080, maxrate: 8000 },
 ];
 const hasFfmpeg = () => spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
 // zscale (libzimg) is needed for proper HDR -> SDR tone mapping. Static
@@ -99,8 +102,8 @@ function outputSize(info, short) {
 //    bits and busy ones (waves, leaves, fast pans) get more, up to the
 //    rendition's maxrate. A fixed bitrate wastes bits on calm shots and
 //    smears busy ones.
-//  - CRF 21: a little better than x264's default (23); visually clean on a
-//    phone held close.
+//  - CRF 20: better than x264's default (23); sharp on a phone held close.
+//    Each step down is ~12% bigger files; below ~18 nobody sees a difference.
 //  - preset "medium": x264's standard trade-off. Slower than "veryfast"
 //    (~2x), but noticeably sharper at the same file size.
 //  - at most 30 fps: 60 fps phone video would split the same bits over twice
@@ -113,7 +116,7 @@ const X264 = [
   '-preset',
   'medium',
   '-crf',
-  '21',
+  '20',
   '-profile:v',
   'high',
   '-level',
@@ -247,16 +250,17 @@ async function processTranscodeJob({ data }) {
       }
       // 3. Thumbnail = the video's FIRST frame (Instagram's default cover).
       //    The app shows it until the video draws that same frame, so the
-      //    switch from picture to video is invisible.
+      //    switch from picture to video is invisible. Same size as the video
+      //    (up to 1080p) so the picture isn't softer than the video after it.
       await run([
         '-i',
         topMp4,
         '-frames:v',
         '1',
         '-vf',
-        videoFilter(sdr, Math.min(720, top.short), zscale),
+        videoFilter(sdr, top.short, zscale),
         '-q:v',
-        '3',
+        '2',
         path.join(out, 'thumb.jpg'),
       ]);
       const master = [
@@ -275,6 +279,14 @@ async function processTranscodeJob({ data }) {
       reel.thumbnailUrl = storage.publicUrl(`${prefix}/thumb.jpg`);
       reel.mediaUrl = storage.publicUrl(`${prefix}/${top.name}.mp4`);
     } else {
+      if (isVideo) {
+        // Dev only (the Docker image installs FFmpeg): the phone's original
+        // file is served as is. Full size, but no 1080p version, no cover
+        // picture, and HDR / 10-bit phone video won't play on budget phones.
+        logger.warn('ffmpeg not installed: serving the original upload unconverted (install ffmpeg for 1080p)', {
+          reelId,
+        });
+      }
       const outKey = `${prefix}/original${ext}`;
       await storage.putObject({
         key: outKey,

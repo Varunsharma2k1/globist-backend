@@ -135,19 +135,49 @@ router.delete(
   })
 );
 
-// Comments
+// Comments (Instagram-style: replies one level deep, likes on comments)
+// GET /api/reels/:id/comments?before=<cursor> → top-level comments, newest first
 router.get(
   '/:id/comments',
+  optionalAuth, // signed in → each comment says likedByMe
   asyncHandler(async (req, res) => {
-    res.json(await engagement.listComments(req.params.id, req.query));
+    res.json(await engagement.listComments(req.params.id, req.query, req.user?._id));
   })
 );
+// POST /api/reels/:id/comments { text, parentId?, clientId? }
+// clientId makes it safe to retry: the same one returns the same comment.
 router.post(
   '/:id/comments',
   auth,
   limitComment,
   asyncHandler(async (req, res) => {
-    res.status(201).json(await engagement.addComment(req.user, req.params.id, req.body?.text));
+    const { text, parentId, clientId } = req.body || {};
+    res.status(201).json(await engagement.addComment(req.user, req.params.id, text, { parentId, clientId }));
+  })
+);
+// GET /api/reels/comments/:commentId/replies?after=<cursor> → replies, oldest first
+router.get(
+  '/comments/:commentId/replies',
+  optionalAuth,
+  asyncHandler(async (req, res) => {
+    res.json(await engagement.listReplies(req.params.commentId, req.query, req.user?._id));
+  })
+);
+// PUT / DELETE /api/reels/comments/:commentId/like → { liked, likes } (idempotent)
+router.put(
+  '/comments/:commentId/like',
+  auth,
+  limitEngage,
+  asyncHandler(async (req, res) => {
+    res.json(await engagement.likeComment(req.user, req.params.commentId));
+  })
+);
+router.delete(
+  '/comments/:commentId/like',
+  auth,
+  limitEngage,
+  asyncHandler(async (req, res) => {
+    res.json(await engagement.unlikeComment(req.user, req.params.commentId));
   })
 );
 router.delete(

@@ -13,6 +13,7 @@ const { newBullConnection } = require('./redis');
 const QUEUES = Object.freeze({
   TRANSCODE: 'transcode', // reel uploaded → HLS renditions
   NOTIFY: 'notify', // push / sms / email
+  NOTIFY_GROUPS: 'notify-groups', // batched likes/follows → one grouped notification (see notifications/grouped.js)
   EVENTS: 'events', // domain events (outbox relay → fan-out, indexer)
   COUNTERS: 'counters', // periodic Redis → DB flush
   HUB_NEWS: 'hub-news', // hourly check: refresh stale region news (Claude + web search)
@@ -54,13 +55,15 @@ async function enqueue(queueName, jobName, data, opts = {}) {
     logger.debug('queue: no local handler, dropping job', { queueName, jobName });
     return null;
   }
-  setImmediate(async () => {
+  // `opts.delay` (ms) is honoured here too, like BullMQ's delayed jobs.
+  const timer = setTimeout(async () => {
     try {
       await handler({ name: jobName, data, id: `local-${Date.now()}` });
     } catch (err) {
       logger.error('local job failed', { queueName, jobName, err: err.message });
     }
-  });
+  }, opts.delay || 0);
+  timer.unref?.(); // a pending delayed job shouldn't keep a script/test alive
   return { id: 'local' };
 }
 
