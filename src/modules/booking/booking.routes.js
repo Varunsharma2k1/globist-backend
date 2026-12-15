@@ -16,6 +16,8 @@ const { quote } = require('./pricing');
 const { tapeReward, referralReward } = require('./rewards');
 const seats = require('./seats');
 const { undoRewards } = require('./booking.service');
+const { ticketFields } = require('./ticketFields');
+const { companionsOf } = require('./passes.service');
 
 const HOLD_SEC = 600; // HLD: seat hold SET NX EX 600
 
@@ -198,19 +200,38 @@ router.post('/:id/demo-complete', auth, async (req, res, next) => {
   }
 });
 
-// GET /api/bookings — Get user's bookings
+// GET /api/bookings — the signed-in user's own bookings.
+//   No `limit`: the full list (older callers).
+//   ?limit=1..50[&before=<bookingId>] -> { items, nextCursor }, newest first.
+// Each booking carries the ticket fields My Trips shows (ticketFields.js).
 router.get('/', auth, async (req, res, next) => {
   try {
     const { status } = req.query;
     const filter = { user: req.user._id };
-    if (status) filter.status = status;
+    if (typeof status === 'string' && ['pending', 'confirmed', 'completed', 'cancelled'].includes(status)) {
+      filter.status = status;
+    }
+    const paged = req.query.limit !== undefined;
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 50);
+    const before = typeof req.query.before === 'string' ? req.query.before : '';
+    if (paged && before) {
+      if (!mongoose.isValidObjectId(before)) return res.status(400).json({ message: 'Bad cursor' });
+      filter._id = { $lt: new mongoose.Types.ObjectId(before) };
+    }
 
-    const bookings = await Booking.find(filter)
+    let query = Booking.find(filter)
       .populate({ path: 'trip', populate: { path: 'region', select: 'name' } })
-      .populate('agency', 'name location imageType')
-      .sort({ createdAt: -1 });
+      .populate('agency', 'name location imageType isVerified')
+      .populate('companions.user', 'name avatar')
+      .sort({ _id: -1 });
+    if (paged) query = query.limit(limit + 1);
+    const rows = await query;
 
-    res.json(bookings);
+    const shape = (b) => ({ ...b.toJSON(), ...ticketFields(b), companions: companionsOf(b) });
+    if (!paged) return res.json(rows.map(shape));
+    const more = rows.length > limit;
+    const items = rows.slice(0, limit).map(shape);
+    res.json({ items, nextCursor: more ? String(items[items.length - 1]._id) : null });
   } catch (error) {
     next(error);
   }

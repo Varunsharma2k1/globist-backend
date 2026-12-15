@@ -35,6 +35,17 @@ const bookingSchema = new mongoose.Schema(
     cancelledBy: { type: String, enum: ['traveller', 'agency', 'system'] },
     // When we asked the traveller to rate the trip (sent once, after it ends).
     rateNudgedAt: { type: Date },
+    // Co-travellers who joined this pass through the owner's share link
+    // (at most adults + children - 1). See booking/passes.service.js.
+    companions: [
+      {
+        _id: false,
+        user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+        joinedAt: { type: Date, default: Date.now },
+      },
+    ],
+    // The one live share link: only a SHA-256 of the token is stored.
+    passInvite: { tokenHash: { type: String }, expiresAt: { type: Date } },
   },
   { timestamps: true }
 );
@@ -44,10 +55,21 @@ const bookingSchema = new mongoose.Schema(
 bookingSchema.set('toJSON', {
   transform: (_doc, ret) => {
     if (ret.rewards) delete ret.rewards.referral;
+    delete ret.passInvite;
     return ret;
   },
 });
 // Demand signals ("N booked this month") per trip.
 bookingSchema.index({ trip: 1, createdAt: -1 });
+// Agency dashboard, bookings list and earnings all filter by agency + status.
+bookingSchema.index({ agency: 1, status: 1, checkIn: -1 });
+// My Trips: a traveller's bookings, newest first, paged by _id.
+bookingSchema.index({ user: 1, _id: -1 });
+// Passes shared with me (co-traveller), and share-link lookup by token hash.
+bookingSchema.index({ 'companions.user': 1, _id: -1 });
+bookingSchema.index(
+  { 'passInvite.tokenHash': 1 },
+  { unique: true, partialFilterExpression: { 'passInvite.tokenHash': { $type: 'string' } } }
+);
 
 module.exports = mongoose.model('Booking', bookingSchema);

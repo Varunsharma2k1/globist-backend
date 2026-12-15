@@ -62,6 +62,7 @@ const PUSH_TEXT = {
   plan_removed: (_name, text) => `You were removed from the plan “${text}”`,
   traveller_cancelled: (name, text) => `${name} cancelled their ${text} booking. Their seats are free again.`,
   rating_reply: (name, text) => `${name} replied to your review: “${text}”`,
+  pass_joined: (name, text) => `${name} joined your ${text} pass 🎒`,
 };
 
 const placeOf = (location) =>

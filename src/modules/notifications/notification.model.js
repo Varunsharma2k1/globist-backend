@@ -26,6 +26,7 @@ const notificationSchema = new mongoose.Schema(
         'plan_item_added',
         'plan_decided',
         'plan_removed',
+        'pass_joined', // a co-traveller joined your booking's pass
       ],
       required: true,
     },
