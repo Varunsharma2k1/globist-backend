@@ -360,12 +360,13 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
 <text class="t" x="36" y="107">Post screen</text>
 <text class="s" x="36" y="124">validate fields · check session</text>
 <text class="s" x="36" y="139">startReelUpload() (uploadQueue.js)</text>
-<text class="s" x="36" y="154">one upload at a time</text>
+<text class="s" x="36" y="154">queue: 1 at a time, ≤ 5 waiting</text>
 </g>
 <g class="node hot"><rect x="24" y="196" width="352" height="84" rx="9"/>
 <text class="t" x="36" y="217">Back to Home at once</text>
 <text class="s" x="36" y="234">banner: thumbnail + 'Posting… 42%'</text>
-<text class="s" x="36" y="249">keep scrolling while it uploads</text>
+<text class="s" x="36" y="249">+ status-bar notification</text>
+<text class="s" x="36" y="264">keep scrolling while it uploads</text>
 </g>
 <g class="node "><rect x="416" y="86" width="392" height="84" rx="9"/>
 <text class="t" x="428" y="107">PUT video to R2</text>
@@ -414,8 +415,13 @@ svg .node.warn rect{stroke:var(--b);stroke-dasharray:5 3}
 <text class="lbl lbl-b" x="1436" y="187" text-anchor="start">error</text>
 </svg>
   </div>
-  <figcaption>The upload is kept in a small store outside any screen (<code>uploadQueue.js</code>), so leaving the Post screen doesn't cancel it. The banner reads that store from anywhere in the app. One upload runs at a time.</figcaption>
+  <figcaption>The upload is kept in a small store outside any screen (<code>uploadQueue.js</code>), so leaving the Post screen doesn't cancel it. Two views read that store: the banner inside the app, and a notification in the phone's status bar (<code>uploadNotification.js</code>), like Instagram's "Posting…". Several tapes can be posted in a row: they upload one at a time, up to 5 waiting.</figcaption>
   </figure>
+  <div class="callouts">
+    <div class="callout a"><h4>Status-bar notification</h4><p>"Posting your tape ▰▰▰▰▱▱▱▱▱▱ 42%", then "Finishing up…", then "Your tape is posted!" (gone after 5 s). If it fails: "Couldn't post your tape · Tap to try again", and the tap retries. While uploading it can't be swiped away.</p></div>
+    <div class="callout b"><h4>Why it copes with many updates</h4><p>One notification with a fixed id, updated in place. Updates are throttled to 1 per second and only when progress moves 5%: Android silently drops apps posting more than ~5 a second. 100 progress events → ~4 updates. Updates are chained so an old one never lands last.</p></div>
+    <div class="callout c"><h4>Quiet and optional</h4><p>Its own Android channel at LOW importance: status bar and shade, no sound or pop-up (the banner is already on screen). Permission is asked when the first upload starts; if it's refused, the banner still works.</p></div>
+  </div>
   <p class="note">Limits: the upload lives in memory, so closing the app mid-upload loses it. Without FFmpeg on the server there are no thumbnails or HLS versions yet. Code: <code>src/features/postReel/uploadQueue.js</code>, <code>components/UploadProgressBanner.js</code>, <code>src/api/media.js</code>.</p>
 </section>
 
