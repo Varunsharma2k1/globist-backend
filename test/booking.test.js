@@ -142,3 +142,35 @@ test('demo tool: "mark as completed" ends my trip so a tape can be tagged (dev o
   );
   assert.equal(tape.status, 201);
 });
+
+test('My Trips list: own bookings only, paged, with ticket fields', async () => {
+  const me = await newUser();
+  const other = await newUser();
+  for (let i = 0; i < 3; i += 1) assert.equal((await book(me.token)).status, 201);
+  await book(other.token);
+
+  const p1 = await call('GET', '/bookings?limit=2', null, me.token);
+  assert.equal(p1.status, 200);
+  assert.equal(p1.data.items.length, 2);
+  assert.ok(p1.data.nextCursor);
+  const p2 = await call('GET', `/bookings?limit=2&before=${p1.data.nextCursor}`, null, me.token);
+  assert.equal(p2.data.items.length, 1);
+  assert.equal(p2.data.nextCursor, null);
+  const ids = [...p1.data.items, ...p2.data.items].map((b) => b._id);
+  assert.equal(new Set(ids).size, 3); // no repeats across pages, none of the other user's
+
+  const t = p1.data.items[0];
+  assert.equal(t.travellers, 2);
+  assert.equal(t.paymentStatus, 'paid');
+  assert.equal(t.refundStatus, null);
+  assert.match(t.durationLabel, /^\dD \/ \dN$/);
+  assert.ok(t.operator && typeof t.operator.verified === 'boolean');
+  assert.ok(t.endDate);
+  assert.equal(t.rewards?.referral, undefined);
+
+  // Unpaged call still returns the plain list; bad cursors are refused.
+  const all = await call('GET', '/bookings', null, me.token);
+  assert.ok(Array.isArray(all.data) && all.data.length === 3);
+  assert.equal((await call('GET', '/bookings?limit=2&before=nope', null, me.token)).status, 400);
+  assert.equal((await call('GET', '/bookings?limit=2')).status, 401);
+});

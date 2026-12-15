@@ -6,7 +6,7 @@
  */
 const crypto = require('crypto');
 const { HttpError } = require('../../shared/http');
-const env = require('../../config/env');
+const { publicBase } = require('../../shared/publicLinks');
 const chat = require('../chat/chat.service');
 const { Plan, PlanInvite, LIMITS } = require('./plan.models');
 const access = require('./plans.access');
@@ -16,19 +16,8 @@ const TOKEN = /^[A-Za-z0-9_-]{32}$/;
 const hash = (token) => crypto.createHash('sha256').update(token).digest('hex');
 const DAY = 86400000;
 
-// A link only people on this machine could open (localhost, 10.x, 192.168.x…)
-// is useless in WhatsApp: set PUBLIC_BASE_URL (deploy or tunnel) instead.
-const PRIVATE_HOST = /^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1)/i;
-
-function requestBase(req) {
-  if (!req) return '';
-  const host = String(req.get('host') || '');
-  if (!host || PRIVATE_HOST.test(host)) return '';
-  return `${req.protocol}://${host}`;
-}
-
 const linksFor = (token, req) => {
-  const base = env.plans.publicBaseUrl || requestBase(req);
+  const base = publicBase(req);
   return { appUrl: `triptape://plans/join/${token}`, webUrl: base ? `${base}/j/${token}` : null };
 };
 
