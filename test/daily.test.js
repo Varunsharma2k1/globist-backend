@@ -183,6 +183,50 @@ test('admin refresh says the AI job is off without a key', async () => {
   assert.equal(r.data.facts.length, 5);
 });
 
+test('publish: a set written elsewhere replaces the day, with the same checks', async () => {
+  const day = contentDay();
+  const fact = (place, extra = {}) => ({
+    category: 'Season',
+    hook: `${place} hook`,
+    title: `${place} in winter`,
+    place,
+    regionKey: 'himachal-pradesh',
+    imageKey: 'manali',
+    story: ['a', 'b'],
+    quick: [{ label: 'Best time', value: 'Dec' }],
+    sourceUrl: `https://src.example/${place}`,
+    ...extra,
+  });
+  const body = {
+    day,
+    facts: [fact('Sethan'), fact('Jalori'), fact('Shoja'), fact('Bad', { sourceUrl: 'http://x' })],
+    question: {
+      question: 'Snow trek or cafe hop?',
+      options: ['Kasol', 'Tosh', 'Jibhi', 'Manali'].map((name) => ({ name, regionKey: 'himachal-pradesh' })),
+    },
+  };
+  assert.equal((await call('POST', '/daily/admin/publish', body)).status, 401);
+  const r = await call('POST', '/daily/admin/publish', body, null, ADMIN);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.facts.length, 3);
+  assert.equal(r.data.factsRejected, 1);
+  const shown = (await call('GET', '/facts/today')).data.facts.map((f) => f.place);
+  assert.deepEqual(shown.slice(0, 3), ['Sethan', 'Jalori', 'Shoja']);
+  assert.equal((await call('GET', '/questions/today')).data.question, 'Snow trek or cafe hop?');
+
+  // Re-publishing the same day replaces it (its own titles are not "repeats").
+  const again = await call('POST', '/daily/admin/publish', body, null, ADMIN);
+  assert.equal(again.data.facts.length, 3);
+
+  const recent = await call('GET', '/daily/admin/recent', null, null, ADMIN);
+  assert.ok(recent.data.facts.some((f) => f.place === 'Sethan'));
+  assert.equal((await call('POST', '/daily/admin/publish', { ...body, day: '2020-01-01' }, null, ADMIN)).status, 400);
+  assert.equal(
+    (await call('POST', '/daily/admin/publish', { day, facts: [fact('x', { sourceUrl: '' })] }, null, ADMIN)).status,
+    422
+  );
+});
+
 test('AI answers are validated: unsourced, unknown-region and repeated facts are dropped', () => {
   const regions = [
     { key: 'himachal-pradesh', name: 'Himachal Pradesh' },

@@ -2,11 +2,12 @@
  * The 6 AM job: ask Claude (with web search) for today's five facts and
  * Question of the day, validate them, and store them for the content day.
  *
+ * Only with ANTHROPIC_API_KEY. Without it, the set comes from the scheduled
+ * Claude task via publish() (see docs/DAILY_CONTENT.md), or the rotation.
+ *
  * It is a check, not a single cron shot, so a sleeping or restarted server
- * still catches up: the worker's minute tick calls ensureToday(), the API
- * calls kick() when someone opens Home, and an optional GitHub Actions
- * schedule calls POST /api/daily/admin/refresh at 06:00 IST to wake the
- * server. Whichever runs first after 6 AM does the work; a Redis marker
+ * still catches up: the worker's minute tick calls ensureToday() and the API
+ * calls kick() when someone opens Home. Whichever runs first after 6 AM does the work; a Redis marker
  * (SET NX) makes sure only one does. A failed run keeps the evergreen
  * rotation on screen and retries after RETRY_MIN.
  */
@@ -18,7 +19,7 @@ const { STATE_BY_REGION_KEY } = require('../../regionHub/states');
 const { Fact, Question } = require('../daily.models');
 const { contentDay } = require('../day');
 const { SYSTEM, userPrompt } = require('./dailyPrompt');
-const { parseDaily } = require('./dailyParse');
+const { parseDaily, parseDailyObject } = require('./dailyParse');
 
 const RETRY_MIN = 30;
 const PARTIAL_RETRY_MIN = 180; // got facts but no question (or the reverse): try again later today
@@ -44,12 +45,24 @@ async function haveToday(day) {
   return { facts: facts > 0, question: Boolean(question) };
 }
 
+async function recent() {
+  const [recentFacts, recentQuestions] = await Promise.all([
+    Fact.find({}, { title: 1, hook: 1, place: 1, day: 1 }).sort({ createdAt: -1 }).limit(60).lean(),
+    Question.find({}, { question: 1, day: 1 }).sort({ createdAt: -1 }).limit(30).lean(),
+  ]);
+  return { recentFacts, recentQuestions };
+}
+
+const avoidSet = ({ recentFacts, recentQuestions }) =>
+  new Set(
+    [...recentFacts.flatMap((f) => [f.title, f.hook]), ...recentQuestions.map((q) => q.question)].map((t) =>
+      String(t).toLowerCase().trim()
+    )
+  );
+
 /** One Claude call; writes whatever part of the answer is valid. */
 async function generate(day, now, have = { facts: false, question: false }) {
-  const [recentFacts, recentQuestions] = await Promise.all([
-    Fact.find({}, { title: 1, hook: 1 }).sort({ createdAt: -1 }).limit(60).lean(),
-    Question.find({}, { question: 1 }).sort({ createdAt: -1 }).limit(30).lean(),
-  ]);
+  const { recentFacts, recentQuestions } = await recent();
   const rs = regions();
   const { text, urls, usage } = await askClaude({
     system: SYSTEM,
@@ -61,11 +74,7 @@ async function generate(day, now, have = { facts: false, question: false }) {
     }),
     model: env.daily.model,
   });
-  const avoid = new Set(
-    [...recentFacts.flatMap((f) => [f.title, f.hook]), ...recentQuestions.map((q) => q.question)].map((t) =>
-      String(t).toLowerCase().trim()
-    )
-  );
+  const avoid = avoidSet({ recentFacts, recentQuestions });
   const { facts, question } = parseDaily(text, { day, regions: rs, searched: urls, avoid });
 
   if (facts.length && !have.facts) {
@@ -111,6 +120,37 @@ async function ensureToday({ force = false, now = new Date() } = {}) {
   }
 }
 
+/**
+ * Store a day's set written elsewhere (the scheduled Claude task on Varun's
+ * plan, through GitHub Actions). Same checks as the AI job, except any https
+ * sourceUrl is accepted. Replaces that day's earlier AI/published set.
+ */
+async function publish({ day, facts, question }) {
+  const rs = regions();
+  const prior = await recent();
+  // Today's own earlier set doesn't count as a repeat when re-publishing.
+  const others = {
+    recentFacts: prior.recentFacts.filter((f) => f.day !== day),
+    recentQuestions: prior.recentQuestions.filter((q) => q.day !== day),
+  };
+  const out = parseDailyObject({ facts, question }, { day, regions: rs, searched: null, avoid: avoidSet(others) });
+  if (out.facts.length) {
+    await Fact.deleteMany({ day, source: 'ai' });
+    await Fact.insertMany(out.facts, { ordered: false });
+  }
+  if (out.question) {
+    await Question.deleteMany({ day, source: 'ai' });
+    await Question.create(out.question);
+  }
+  await cache.set(markerKey(day), { state: 'published' }, DONE_TTL);
+  return {
+    day,
+    facts: out.facts.map((f) => f.title),
+    factsRejected: (Array.isArray(facts) ? facts.length : 0) - out.facts.length,
+    question: out.question?.question || null,
+  };
+}
+
 // The API nudges the job when Home is opened (at most once a minute per server),
 // so a free-plan server that slept through 6 AM still catches up.
 let lastKick = 0;
@@ -120,4 +160,4 @@ function kick() {
   ensureToday().catch(() => {});
 }
 
-module.exports = { ensureToday, kick, generate, markerKey };
+module.exports = { ensureToday, kick, generate, publish, recent, markerKey };

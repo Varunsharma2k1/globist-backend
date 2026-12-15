@@ -49,6 +49,7 @@ function safeUrl(v, searched) {
     return null;
   }
   if (url.protocol !== 'https:') return null;
+  if (!searched) return url.href; // published by a trusted caller: https is enough
   return [...searched].some((s) => norm(s) === norm(url.href)) ? url.href : null;
 }
 
@@ -125,12 +126,17 @@ function toQuestion(raw, ctx) {
 }
 
 /**
- * ctx: { day, regions: [{key, name}], searched: Set<url>, avoid: Set<lowercased title/question> }
+ * ctx: { day, regions: [{key, name}], searched: Set<url> | null, avoid: Set<lowercased title/question> }
+ * (searched null = any https sourceUrl is accepted)
  * Returns { facts, question } (facts empty if fewer than MIN_FACTS survive; question may be null).
  */
 function parseDaily(text, ctx) {
-  const json = extractJson(text || '');
-  if (!json) return { facts: [], question: null };
+  return parseDailyObject(extractJson(text || ''), ctx);
+}
+
+/** Same checks on an already-parsed object (the admin publish route). */
+function parseDailyObject(json, ctx) {
+  if (!json || typeof json !== 'object') return { facts: [], question: null };
   const facts = [];
   const places = new Set();
   for (const raw of Array.isArray(json.facts) ? json.facts : []) {
@@ -143,4 +149,4 @@ function parseDaily(text, ctx) {
   return { facts: facts.length >= MIN_FACTS ? facts : [], question: toQuestion(json.question, ctx) };
 }
 
-module.exports = { parseDaily, extractJson, slug };
+module.exports = { parseDaily, parseDailyObject, extractJson, slug };
