@@ -75,9 +75,9 @@ async function read(ids) {
 
   const loaded = await fromMongo(missing);
   // Seeding the hashes is only an optimisation: if it fails, the next read tries again.
-  await Promise.all(
-    [...loaded].map(([id, counts]) => cache.hashSetIfMissing(keyFor(id), counts, TTL_SEC))
-  ).catch(() => {});
+  await Promise.all([...loaded].map(([id, counts]) => cache.hashSetIfMissing(keyFor(id), counts, TTL_SEC))).catch(
+    () => {}
+  );
   loaded.forEach((counts, id) => out.set(id, counts));
   return out;
 }

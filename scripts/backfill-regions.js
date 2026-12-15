@@ -24,13 +24,17 @@ const missing = { $or: [{ region: { $exists: false } }, { region: null }] };
 
   for (const a of await Agency.find(missing, 'name location').lean()) {
     const region = matchRegion(a.location, regions);
-    console.log(`agency  ${a.name} ("${a.location}") -> ${region ? nameOf.get(String(region)) : 'no match, set by hand'}`);
+    console.log(
+      `agency  ${a.name} ("${a.location}") -> ${region ? nameOf.get(String(region)) : 'no match, set by hand'}`
+    );
     if (region && !dry) await Agency.updateOne({ _id: a._id }, { $set: { region } });
   }
 
   for (const t of await Trip.find(missing, 'name agency').populate('agency', 'region name').lean()) {
     const region = t.agency?.region;
-    console.log(`trip    ${t.name} (${t.agency?.name || '?'}) -> ${region ? nameOf.get(String(region)) : 'agency has no region'}`);
+    console.log(
+      `trip    ${t.name} (${t.agency?.name || '?'}) -> ${region ? nameOf.get(String(region)) : 'agency has no region'}`
+    );
     if (region && !dry) await Trip.updateOne({ _id: t._id }, { $set: { region } });
   }
 

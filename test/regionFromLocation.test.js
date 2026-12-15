@@ -3,7 +3,12 @@ const assert = require('node:assert');
 const { matchRegion } = require('../src/modules/agencyPortal/regionFromLocation');
 
 const REGIONS = [
-  { _id: 'hp', name: 'Himachal Pradesh', key: 'himachal-pradesh', subLocations: ['Manali', 'Kasol', 'Shimla', 'Spiti'] },
+  {
+    _id: 'hp',
+    name: 'Himachal Pradesh',
+    key: 'himachal-pradesh',
+    subLocations: ['Manali', 'Kasol', 'Shimla', 'Spiti'],
+  },
   { _id: 'uk', name: 'Uttarakhand', key: 'uttarakhand', subLocations: ['Rishikesh', 'Auli', 'Nainital', 'Mussoorie'] },
   { _id: 'goa', name: 'Goa', key: 'goa', subLocations: ['North Goa', 'Panjim'] },
 ];

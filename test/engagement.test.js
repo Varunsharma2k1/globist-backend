@@ -153,7 +153,21 @@ test('surprise moments: first-like milestone, then trending after a burst (once)
 });
 
 test('push thresholds: 1, 10, 25, 50, then doubling', () => {
-  const cases = { 0: 0, 1: 1, 9: 1, 10: 10, 24: 10, 25: 25, 49: 25, 50: 50, 99: 50, 100: 100, 199: 100, 200: 200, 450: 400 };
+  const cases = {
+    0: 0,
+    1: 1,
+    9: 1,
+    10: 10,
+    24: 10,
+    25: 25,
+    49: 25,
+    50: 50,
+    99: 50,
+    100: 100,
+    199: 100,
+    200: 200,
+    450: 400,
+  };
   for (const [count, tier] of Object.entries(cases)) assert.equal(tierFor(Number(count)), tier, `count ${count}`);
 });
 
@@ -220,7 +234,12 @@ test('fail open: with Redis down, likes still succeed and counts come from Mongo
 test('comments: a retried post (same clientId) never makes a duplicate', async () => {
   const owner = await newUser();
   const fan = await newUser();
-  const reel = await Reel.create({ user: owner.user._id, caption: 'x', location: 'Coorg', mediaUrl: 'https://x/k.mp4' });
+  const reel = await Reel.create({
+    user: owner.user._id,
+    caption: 'x',
+    location: 'Coorg',
+    mediaUrl: 'https://x/k.mp4',
+  });
   const id = String(reel._id);
   const body = { text: 'Take me there!', clientId: 'c-123-abc' };
 
@@ -237,7 +256,12 @@ test('comments: replies are one level deep, counted, and deleted with their thre
   const owner = await newUser();
   const a = await newUser();
   const b = await newUser();
-  const reel = await Reel.create({ user: owner.user._id, caption: 'x', location: 'Hampi', mediaUrl: 'https://x/h.mp4' });
+  const reel = await Reel.create({
+    user: owner.user._id,
+    caption: 'x',
+    location: 'Hampi',
+    mediaUrl: 'https://x/h.mp4',
+  });
   const id = String(reel._id);
 
   const top = (await call('POST', `/reels/${id}/comments`, { text: 'Best sunset?' }, a.token)).data;
@@ -251,11 +275,18 @@ test('comments: replies are one level deep, counted, and deleted with their thre
   assert.equal(list.length, 1, 'replies are not listed as top-level comments');
   assert.equal(list[0].replyCount, 2);
   const replies = (await call('GET', `/reels/comments/${top._id}/replies`)).data;
-  assert.deepEqual(replies.map((r) => r.text), ['Hemakuta hill', '@b agreed'], 'oldest first');
+  assert.deepEqual(
+    replies.map((r) => r.text),
+    ['Hemakuta hill', '@b agreed'],
+    'oldest first'
+  );
   assert.equal((await savedReel(id)).comments, 3, 'the tape counts replies too');
 
   await sleep(100);
-  assert.ok(await Notification.exists({ user: a.user._id, type: 'comment_reply' }), 'thread author told about the reply');
+  assert.ok(
+    await Notification.exists({ user: a.user._id, type: 'comment_reply' }),
+    'thread author told about the reply'
+  );
 
   // The tape owner deletes the thread: comment + both replies go.
   assert.equal((await call('DELETE', `/reels/comments/${top._id}`, null, owner.token)).status, 200);
@@ -267,11 +298,21 @@ test('comments: likes are idempotent, counted once, and shown as likedByMe', asy
   const owner = await newUser();
   const author = await newUser();
   const fans = [await newUser(), await newUser()];
-  const reel = await Reel.create({ user: owner.user._id, caption: 'x', location: 'Gokarna', mediaUrl: 'https://x/q.mp4' });
+  const reel = await Reel.create({
+    user: owner.user._id,
+    caption: 'x',
+    location: 'Gokarna',
+    mediaUrl: 'https://x/q.mp4',
+  });
   const c = (await call('POST', `/reels/${reel._id}/comments`, { text: 'Om beach!' }, author.token)).data;
 
-  const taps = await Promise.all([1, 2, 3].map(() => call('PUT', `/reels/comments/${c._id}/like`, null, fans[0].token)));
-  assert.ok(taps.every((t) => t.data.likes === 1), 'rapid taps count once');
+  const taps = await Promise.all(
+    [1, 2, 3].map(() => call('PUT', `/reels/comments/${c._id}/like`, null, fans[0].token))
+  );
+  assert.ok(
+    taps.every((t) => t.data.likes === 1),
+    'rapid taps count once'
+  );
   assert.equal((await call('PUT', `/reels/comments/${c._id}/like`, null, fans[1].token)).data.likes, 2);
 
   const asFan = (await call('GET', `/reels/${reel._id}/comments`, null, fans[0].token)).data;
@@ -280,7 +321,11 @@ test('comments: likes are idempotent, counted once, and shown as likedByMe', asy
   assert.equal((await call('GET', `/reels/${reel._id}/comments`, null, owner.token)).data[0].likedByMe, false);
 
   assert.equal((await call('DELETE', `/reels/comments/${c._id}/like`, null, fans[0].token)).data.likes, 1);
-  assert.equal((await call('DELETE', `/reels/comments/${c._id}/like`, null, fans[0].token)).data.likes, 1, 'unlike twice is harmless');
+  assert.equal(
+    (await call('DELETE', `/reels/comments/${c._id}/like`, null, fans[0].token)).data.likes,
+    1,
+    'unlike twice is harmless'
+  );
 
   await sleep(150); // the grouped "liked your comment" row is written by the batch job
   const row = await Notification.findOne({ user: author.user._id, type: 'comment_like' }).lean();
@@ -291,21 +336,28 @@ test('comments: likes are idempotent, counted once, and shown as likedByMe', asy
 test('comments: pages never skip or repeat (cursor = createdAt + id)', async () => {
   const owner = await newUser();
   const fan = await newUser();
-  const reel = await Reel.create({ user: owner.user._id, caption: 'x', location: 'Spiti', mediaUrl: 'https://x/s.mp4' });
+  const reel = await Reel.create({
+    user: owner.user._id,
+    caption: 'x',
+    location: 'Spiti',
+    mediaUrl: 'https://x/s.mp4',
+  });
   const ReelComment = require('../src/modules/reels/comment.model');
   const at = new Date();
   // 5 comments saved in the SAME millisecond: only the id can order them.
-  await ReelComment.insertMany([1, 2, 3, 4, 5].map((i) => ({ reel: reel._id, user: fan.user._id, text: `c${i}`, createdAt: at })));
+  await ReelComment.insertMany(
+    [1, 2, 3, 4, 5].map((i) => ({ reel: reel._id, user: fan.user._id, text: `c${i}`, createdAt: at }))
+  );
 
   const seen = [];
-  let before = '';
+  let cursor = '';
   for (let page = 0; page < 5; page++) {
-    const q = before ? `?limit=2&before=${encodeURIComponent(before)}` : '?limit=2';
+    const q = cursor ? `?limit=2&before=${encodeURIComponent(cursor)}` : '?limit=2';
     const list = (await call('GET', `/reels/${reel._id}/comments${q}`)).data;
     if (!list.length) break;
     seen.push(...list.map((c) => c.text));
     const last = list[list.length - 1];
-    before = `${new Date(last.createdAt).toISOString()}_${last._id}`;
+    cursor = `${new Date(last.createdAt).toISOString()}_${last._id}`;
   }
   assert.equal(seen.length, 5);
   assert.equal(new Set(seen).size, 5, 'no comment repeated or skipped');

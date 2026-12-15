@@ -144,23 +144,25 @@ function recordSafe(n) {
 }
 
 async function list(userId, { limit = 50 } = {}) {
-  return Notification.find({ user: userId })
-    // Grouped rows (likes/follows) jump back to the top on new activity.
-    // Rows saved before grouping existed have no lastActivityAt: createdAt orders those.
-    .sort({ lastActivityAt: -1, createdAt: -1 })
-    .limit(Math.min(Number(limit) || 50, 100))
-    .populate('actor', 'name avatar')
-    .populate('actors', 'name avatar') // grouped rows: the latest few people
-    .populate('reel', 'thumbnailUrl location')
-    .populate({
-      path: 'booking',
-      select: 'trip agency',
-      populate: [
-        { path: 'trip', select: 'name' },
-        { path: 'agency', select: 'name' },
-      ],
-    })
-    .lean();
+  return (
+    Notification.find({ user: userId })
+      // Grouped rows (likes/follows) jump back to the top on new activity.
+      // Rows saved before grouping existed have no lastActivityAt: createdAt orders those.
+      .sort({ lastActivityAt: -1, createdAt: -1 })
+      .limit(Math.min(Number(limit) || 50, 100))
+      .populate('actor', 'name avatar')
+      .populate('actors', 'name avatar') // grouped rows: the latest few people
+      .populate('reel', 'thumbnailUrl location')
+      .populate({
+        path: 'booking',
+        select: 'trip agency',
+        populate: [
+          { path: 'trip', select: 'name' },
+          { path: 'agency', select: 'name' },
+        ],
+      })
+      .lean()
+  );
 }
 
 const unreadCount = (userId) => Notification.countDocuments({ user: userId, read: false });
