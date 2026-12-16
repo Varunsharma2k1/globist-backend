@@ -184,7 +184,7 @@ test('likes are grouped: one row "X and N others", bumped and unread again on ne
   assert.equal(rows.length, 1, 'one grouped row, not one per like');
   assert.equal(rows[0].count, 3);
   assert.equal(rows[0].actors.length, 3);
-  assert.equal(rows[0].pushedTier, 1, 'first push at 1 like; the next only at 10');
+  assert.equal(rows[0].pushedTier || 0, 0, 'likes stay in the inbox: no push');
 
   // Owner reads it; a new like later bumps the same row and makes it unread.
   await call('POST', '/notifications/read', null, owner.token);
@@ -201,6 +201,26 @@ test('likes are grouped: one row "X and N others", bumped and unread again on ne
   const likeRow = list.find((x) => x.type === 'like');
   assert.equal(likeRow.count, 4);
   assert.equal(likeRow.actors[0].name, late.user.name);
+});
+
+test('likes: someone the owner follows is named first, even if others liked later', async () => {
+  const owner = await newUser();
+  const friend = await newUser();
+  const strangers = [await newUser(), await newUser()];
+  const reel = await Reel.create({ user: owner.user._id, caption: 'x', location: 'Leh', mediaUrl: 'https://x/l.mp4' });
+  const id = String(reel._id);
+  await call('POST', `/users/${friend.user._id}/follow`, null, owner.token);
+
+  // The friend likes FIRST; two strangers like after (so they're newer).
+  await call('PUT', `/reels/${id}/like`, null, friend.token);
+  for (const s of strangers) await call('PUT', `/reels/${id}/like`, null, s.token);
+  await sleep(100);
+
+  const row = await Notification.findOne({ user: owner.user._id, type: 'like' }).lean();
+  assert.equal(row.count, 3);
+  assert.equal(String(row.actor), String(friend.user._id), 'the person you follow is named');
+  assert.equal(String(row.actors[0]), String(friend.user._id));
+  assert.equal(row.actors.length, 3, 'strangers are still listed after');
 });
 
 test('fail open: with Redis down, likes still succeed and counts come from Mongo', async () => {

@@ -247,7 +247,11 @@ test('profile update: allowlisted, typed and length-limited', async () => {
   assert.equal(ok.data.bio, 'Mountains > beaches');
   assert.equal(ok.data.role, 'traveler'); // not changeable here
   assert.equal(ok.data.isVerified, false);
-  assert.equal((await put({ bio: 'x'.repeat(161) })).status, 400);
+  // The bio is kept exactly as typed (spaces, line breaks, **bold** marks);
+  // the raw limit leaves room for formatting marks and link addresses.
+  const typed = '  Line one\n\n**bold** [blog](https://blog.com)  ';
+  assert.equal((await put({ bio: typed })).data.bio, typed);
+  assert.equal((await put({ bio: 'x'.repeat(1001) })).status, 400);
   assert.equal((await put({ name: '  ' })).status, 400);
   assert.equal((await put({ avatar: 'javascript:alert(1)' })).status, 400);
   assert.equal((await put({ name: { $gt: '' } })).status, 400);
@@ -304,4 +308,20 @@ test('username is unique and validated; website is normalized', async () => {
   assert.equal(cleared.status, 200);
   assert.equal(cleared.data.username, undefined);
   assert.equal(cleared.data.website, '');
+});
+
+test('username-available: free, taken, mine and invalid', async () => {
+  const a = (await signup(newEmail())).data;
+  const b = (await signup(newEmail())).data;
+  const name = `riya.${Date.now()}`;
+  const check = (u, token) => call('GET', `/users/username-available?u=${encodeURIComponent(u)}`, undefined, token);
+  assert.equal((await check(name, a.token)).data.available, true);
+  assert.equal((await call('PUT', '/users/profile', { username: name }, a.token)).status, 200);
+  assert.equal((await check(name, a.token)).data.available, true); // my own
+  const taken = await check(name.toUpperCase(), b.token);
+  assert.equal(taken.data.available, false);
+  assert.equal(taken.data.message, 'That username is taken');
+  assert.equal((await check('ab', b.token)).data.available, false);
+  assert.equal((await check('a..b', b.token)).data.available, false);
+  assert.equal((await check(name)).status, 401); // signed-in only
 });

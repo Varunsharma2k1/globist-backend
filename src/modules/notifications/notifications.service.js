@@ -150,8 +150,15 @@ async function list(userId, { limit = 50 } = {}) {
       // Rows saved before grouping existed have no lastActivityAt: createdAt orders those.
       .sort({ lastActivityAt: -1, createdAt: -1 })
       .limit(Math.min(Number(limit) || 50, 100))
+      // Only what the app draws; internal grouping fields stay on the server.
+      .select('-groupKey -pushedTier -updatedAt -__v')
+      // Each notification stores only ids (who, which tape). The faces and
+      // the tape thumbnail are looked up here, ONE query per kind for the
+      // whole page (Mongoose batches them with $in on _id). So a new
+      // profile photo or thumbnail shows up everywhere without rewriting
+      // old notifications.
       .populate('actor', 'name avatar')
-      .populate('actors', 'name avatar') // grouped rows: the latest few people
+      .populate('actors', 'name avatar') // grouped rows: the latest 3 people, newest first
       .populate('reel', 'thumbnailUrl location')
       .populate({
         path: 'booking',
