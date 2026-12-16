@@ -103,6 +103,55 @@ async function exists({ key, bucket = 'raw' }) {
   }
 }
 
+/** Every key that starts with `prefix` (e.g. all files of one reel). */
+async function listKeys({ prefix, bucket = 'media' }) {
+  const client = getS3();
+  if (!client) {
+    const root = path.join(LOCAL_ROOT, bucket);
+    const dir = path.join(root, prefix);
+    if (!fs.existsSync(dir)) return [];
+    const files = await fs.promises.readdir(dir, { recursive: true, withFileTypes: true });
+    return files
+      .filter((f) => f.isFile())
+      .map((f) =>
+        path
+          .relative(root, path.join(f.parentPath || f.path, f.name))
+          .split(path.sep)
+          .join('/')
+      );
+  }
+  const { ListObjectsV2Command } = require('@aws-sdk/client-s3');
+  const keys = [];
+  let token;
+  do {
+    const out = await client.send(
+      new ListObjectsV2Command({ Bucket: bucketName(bucket), Prefix: prefix, ContinuationToken: token })
+    );
+    (out.Contents || []).forEach((o) => keys.push(o.Key));
+    token = out.IsTruncated ? out.NextContinuationToken : undefined;
+  } while (token);
+  return keys;
+}
+
+/** Delete these keys (up to 1000 per request; missing keys are fine). */
+async function deleteKeys({ keys, bucket = 'media' }) {
+  if (!keys.length) return;
+  const client = getS3();
+  if (!client) {
+    await Promise.all(keys.map((k) => fs.promises.rm(path.join(LOCAL_ROOT, bucket, k), { force: true })));
+    return;
+  }
+  const { DeleteObjectsCommand } = require('@aws-sdk/client-s3');
+  for (let i = 0; i < keys.length; i += 1000) {
+    await client.send(
+      new DeleteObjectsCommand({
+        Bucket: bucketName(bucket),
+        Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })), Quiet: true },
+      })
+    );
+  }
+}
+
 /** Public URL for something in the media bucket. */
 function publicUrl(key) {
   if (env.features.storage && env.storage.cdnBaseUrl) return `${env.storage.cdnBaseUrl.replace(/\/$/, '')}/${key}`;
@@ -122,4 +171,17 @@ async function health() {
   return 'ok';
 }
 
-module.exports = { createUploadUrl, putObject, getObjectStream, exists, publicUrl, localPath, health, LOCAL_ROOT };
+module.exports = {
+  createUploadUrl,
+  putObject,
+  getObjectStream,
+  exists,
+  listKeys,
+  deleteKeys,
+  publicUrl,
+  localPath,
+  health,
+  getS3,
+  bucketName,
+  LOCAL_ROOT,
+};
