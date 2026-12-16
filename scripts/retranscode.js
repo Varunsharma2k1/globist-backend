@@ -1,7 +1,7 @@
 /**
  * Re-run the transcode for existing reels (e.g. after improving the FFmpeg
  * settings). Uses each reel's original upload in the raw bucket, which the
- * R2 lifecycle keeps for 1 day.
+ * raw bucket keeps for R2_RAW_RETENTION_DAYS (see scripts/r2-lifecycle.js).
  *
  *   node scripts/retranscode.js <reelId> [<reelId> ...]
  *   node scripts/retranscode.js --all-hls      every reel that has an HLS stream

@@ -89,7 +89,13 @@ const env = {
     mediaBucket: str('R2_MEDIA_BUCKET', 'triptape-media'),
     cdnBaseUrl: str('CDN_BASE_URL'), // public URL in front of the media bucket
     uploadUrlTtlSec: num('UPLOAD_URL_TTL_SEC', 900),
+    // Days to keep original uploads in the raw bucket (applied to R2 by
+    // scripts/r2-lifecycle.js). Lets a better encoder be re-run on old reels.
+    rawRetentionDays: num('R2_RAW_RETENTION_DAYS', 30),
   },
+  // Also make HLS (adaptive streaming) copies of each reel. Off: the app
+  // plays the one MP4, and HLS would store every reel ~2.5 times over.
+  transcodeHls: bool('TRANSCODE_HLS', false),
 
   // ── Third-party ──────────────────────────────────────────────
   razorpay: {

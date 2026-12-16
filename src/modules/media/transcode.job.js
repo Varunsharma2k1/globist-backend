@@ -11,6 +11,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { pipeline } = require('stream/promises');
+const env = require('../../config/env');
 const storage = require('../../infra/storage');
 const logger = require('../../infra/logger');
 const Reel = require('../reels/reel.model');
@@ -175,10 +176,49 @@ async function uploadDir(dir, prefix) {
   }
 }
 
+/** HLS renditions + master playlist into `out` (step 2 of processTranscodeJob). */
+async function writeHls({ out, topMp4, top, renditions, info, sdr, zscale }) {
+  const hls = (name) => [
+    '-hls_time',
+    '4',
+    '-hls_playlist_type',
+    'vod',
+    '-hls_segment_filename',
+    path.join(out, `${name}_%03d.ts`),
+    path.join(out, `${name}.m3u8`),
+  ];
+  await run(['-i', topMp4, '-c', 'copy', ...hls(top.name)]);
+  for (const r of renditions.slice(0, -1)) {
+    await run([
+      ...DECODE,
+      '-i',
+      topMp4,
+      '-vf',
+      videoFilter(sdr, r.short, zscale),
+      ...X264,
+      ...rateArgs(r),
+      ...AAC,
+      ...hls(r.name),
+    ]);
+  }
+  const master = [
+    '#EXTM3U',
+    ...renditions.flatMap((r) => {
+      const [w, h] = outputSize(info, r.short);
+      return [
+        `#EXT-X-STREAM-INF:BANDWIDTH=${(r.maxrate + 128) * 1000},RESOLUTION=${w}x${h},CODECS="avc1.640028,mp4a.40.2"`,
+        `${r.name}.m3u8`,
+      ];
+    }),
+  ].join('\n');
+  await fs.promises.writeFile(path.join(out, 'master.m3u8'), master);
+}
+
 async function processTranscodeJob({ data }) {
   const { reelId, key, force } = data;
   const reel = await Reel.findById(reelId);
   if (!reel || (reel.status === 'ready' && !force)) return;
+  const wasReady = reel.status === 'ready'; // a re-encode of a live reel
 
   const ext = path.extname(key);
   const isVideo = ['.mp4', '.mov'].includes(ext);
@@ -186,7 +226,12 @@ async function processTranscodeJob({ data }) {
   const input = path.join(work, `in${ext}`);
   try {
     await pipeline(await storage.getObjectStream({ key, bucket: 'raw' }), fs.createWriteStream(input));
-    const prefix = `reels/${reelId}`;
+    // Every encode gets its own folder: reels/<id>/<encode>/1080p.mp4.
+    // Files are served as "never changes, cache for a year", so a re-encode
+    // must use NEW URLs, or phones and the CDN keep showing the old video.
+    const reelFolder = `reels/${reelId}/`;
+    const oldKeys = await storage.listKeys({ prefix: reelFolder });
+    const prefix = `${reelFolder}${Date.now().toString(36)}`;
 
     if (isVideo && hasFfmpeg()) {
       const out = path.join(work, 'hls');
@@ -219,35 +264,15 @@ async function processTranscodeJob({ data }) {
         topMp4,
       ]);
 
-      // 2. HLS for adaptive streaming. The top rendition is the MP4 above cut
-      //    into 4 s pieces (`-c copy`: no second encode). The smaller ones
-      //    are made from that MP4 too, not from the original: decoding a 4K
-      //    upload again for each size would take far longer, and the MP4 is
-      //    already SDR (no tone mapping) and at most 30 fps.
-      const hls = (name) => [
-        '-hls_time',
-        '4',
-        '-hls_playlist_type',
-        'vod',
-        '-hls_segment_filename',
-        path.join(out, `${name}_%03d.ts`),
-        path.join(out, `${name}.m3u8`),
-      ];
       const sdr = { ...info, hdr: false };
-      await run(['-i', topMp4, '-c', 'copy', ...hls(top.name)]);
-      for (const r of renditions.slice(0, -1)) {
-        await run([
-          ...DECODE,
-          '-i',
-          topMp4,
-          '-vf',
-          videoFilter(sdr, r.short, zscale),
-          ...X264,
-          ...rateArgs(r),
-          ...AAC,
-          ...hls(r.name),
-        ]);
-      }
+
+      // 2. HLS for adaptive streaming, only with TRANSCODE_HLS=true. Off by
+      //    default: the app plays the MP4 above, and HLS copies would store
+      //    every reel ~2.5 times over. (When on: the top rendition is the MP4
+      //    cut into 4 s pieces with no second encode; smaller ones are made
+      //    from that MP4, which is quicker than decoding a 4K upload again.)
+      if (env.transcodeHls) await writeHls({ out, topMp4, top, renditions, info, sdr, zscale });
+
       // 3. Thumbnail = the video's FIRST frame (Instagram's default cover).
       //    The app shows it until the video draws that same frame, so the
       //    switch from picture to video is invisible. Same size as the video
@@ -263,19 +288,8 @@ async function processTranscodeJob({ data }) {
         '2',
         path.join(out, 'thumb.jpg'),
       ]);
-      const master = [
-        '#EXTM3U',
-        ...renditions.flatMap((r) => {
-          const [w, h] = outputSize(info, r.short);
-          return [
-            `#EXT-X-STREAM-INF:BANDWIDTH=${(r.maxrate + 128) * 1000},RESOLUTION=${w}x${h},CODECS="avc1.640028,mp4a.40.2"`,
-            `${r.name}.m3u8`,
-          ];
-        }),
-      ].join('\n');
-      await fs.promises.writeFile(path.join(out, 'master.m3u8'), master);
       await uploadDir(out, prefix);
-      reel.hlsUrl = storage.publicUrl(`${prefix}/master.m3u8`);
+      reel.hlsUrl = env.transcodeHls ? storage.publicUrl(`${prefix}/master.m3u8`) : '';
       reel.thumbnailUrl = storage.publicUrl(`${prefix}/thumb.jpg`);
       reel.mediaUrl = storage.publicUrl(`${prefix}/${top.name}.mp4`);
     } else {
@@ -300,9 +314,19 @@ async function processTranscodeJob({ data }) {
     await reel.save();
     await feed.onReelReady(reel); // into the feed now (never throws)
     logger.info('reel ready', { reelId, hls: Boolean(reel.hlsUrl) });
+
+    // A re-encode: the reel now points at the new folder, so delete the old
+    // files. (If this fails they're just unused files; never fail the job.)
+    await storage
+      .deleteKeys({ keys: oldKeys })
+      .catch((err) => logger.warn('could not delete old reel files', { reelId, err: err.message }));
   } catch (err) {
-    reel.status = 'failed';
-    await reel.save();
+    // A failed re-encode leaves a live reel as it was (its old files are
+    // still there); only a new upload is marked failed.
+    if (!wasReady) {
+      reel.status = 'failed';
+      await reel.save();
+    }
     throw err;
   } finally {
     fs.promises.rm(work, { recursive: true, force: true }).catch(() => {});

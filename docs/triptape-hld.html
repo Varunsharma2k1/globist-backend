@@ -189,7 +189,7 @@ tr.total td.n{font:600 16px var(--display)}
     <h1>TripTape system architecture</h1>
     <p class="lede">High-level design for a travel app where short reels drive trip bookings. It can run for about <strong>$23 a month</strong> for the first 1k users and grows to a million monthly users by adding capacity, not by rewriting. Click a flow to follow one request through the system.</p>
   </div>
-  <div class="meta">HLD v1.2 · Dec 2026<br>AWS ap-south-1 (Mumbai) + Cloudflare<br>Node.js · PostgreSQL · Redis · R2</div>
+  <div class="meta">HLD v1.3 · Dec 2026<br>AWS ap-south-1 (Mumbai) + Cloudflare<br>Node.js · PostgreSQL · Redis · R2</div>
 </header>
 
 <figure id="fig" data-flow="all">
@@ -297,7 +297,7 @@ tr.total td.n{font:600 16px var(--display)}
 <path class="halo" d="M450,888 L408,888"/>
 <path class="ln ln-a" d="M450,888 L408,888" marker-end="url(#m-a)"/>
 </g>
-<text class="f f-a lbl lbl-a" x="166" y="878" text-anchor="middle">1080p MP4 · HLS</text>
+<text class="f f-a lbl lbl-a" x="166" y="878" text-anchor="middle">1080p MP4</text>
 <g class="f f-b">
 <path class="halo" d="M938,288 L1072,288"/>
 <path class="ln ln-b" d="M938,288 L1072,288" marker-end="url(#m-b)"/>
@@ -319,7 +319,7 @@ tr.total td.n{font:600 16px var(--display)}
 <path class="halo" d="M1137,1034 L1137,1086 L540,1086 L540,936"/>
 <path class="ln ln-b" d="M1137,1034 L1137,1086 L540,1086 L540,936" marker-end="url(#m-b)"/>
 </g>
-<text class="f f-b lbl lbl-b" x="840" y="1078" text-anchor="middle">1080p MP4 + HLS + thumbnail → media/</text>
+<text class="f f-b lbl lbl-b" x="840" y="1078" text-anchor="middle">1080p MP4 + thumbnail → media/reels/&lt;id&gt;/&lt;encode&gt;/</text>
 <g class="f f-b">
 <path class="halo" d="M1205,826 L1205,616"/>
 <path class="ln ln-b" d="M1205,826 L1205,616" marker-end="url(#m-b)"/>
@@ -482,7 +482,7 @@ tr.total td.n{font:600 16px var(--display)}
 </g>
 <g class="node "><rect x="232" y="840" width="176" height="96" rx="9"/>
 <text class="t" x="244" y="861">Cloudflare CDN</text>
-<text class="s" x="244" y="878">1080p MP4 · HLS</text>
+<text class="s" x="244" y="878">1080p MP4 per reel</text>
 <text class="s" x="244" y="892">thumbnails · images</text>
 <text class="s" x="244" y="906">immutable · 1-yr TTL</text>
 <text class="s" x="244" y="920">custom domain only</text>
@@ -490,8 +490,8 @@ tr.total td.n{font:600 16px var(--display)}
 </g>
 <g class="node "><rect x="450" y="840" width="180" height="96" rx="9"/>
 <text class="t" x="462" y="861">Cloudflare R2</text>
-<text class="s" x="462" y="878">raw/ private bucket</text>
-<text class="s" x="462" y="892">media/ HLS 240–1080p</text>
+<text class="s" x="462" y="878">raw/ private, kept 30 days</text>
+<text class="s" x="462" y="892">media/ 1080p MP4 + thumb</text>
 <text class="s" x="462" y="906">zero egress fees</text>
 <text class="tag" x="620" y="859" text-anchor="end">OBJECT</text>
 </g>
@@ -524,7 +524,7 @@ tr.total td.n{font:600 16px var(--display)}
 </g>
 <g class="node mini"><rect x="1070" y="982" width="134" height="52" rx="9"/>
 <text class="t" x="1082" y="1003">Transcode</text>
-<text class="s" x="1082" y="1020">FFmpeg → 1080p + HLS</text>
+<text class="s" x="1082" y="1020">FFmpeg → 1080p MP4</text>
 </g>
 <g class="node mini"><rect x="1212" y="982" width="128" height="52" rx="9"/>
 <text class="t" x="1224" y="1003">Notifier</text>
@@ -602,8 +602,8 @@ tr.total td.n{font:600 16px var(--display)}
         <li><b>1</b><span>App → Cloudflare → ALB → gateway. The JWT is checked and one rate-limit token is taken from Redis.</span></li>
         <li><b>2</b><span>Feed service reads the precomputed feed from Redis (<code>feed:{userId}</code> sorted set). Around 95% of reads end here, in about 5 ms.</span></li>
         <li><b>3</b><span>On a miss it rebuilds from a Postgres <em>read replica</em> (followed creators + trending in the user's region) and writes the result back with a 10-minute TTL.</span></li>
-        <li><b>4</b><span>The response carries reel metadata. The player plays the sharpest version (up to 1080p MP4) from the Cloudflare CDN, and preloads the first ~2 s of the next 5 reels; HLS 240p–1080p is there for adaptive streaming. For the first page this already happened in the background: 1.5 s after the app opens it <em>warms up</em> page 1 and reel 1, so the tab opens with no spinner and reel 1 plays at once.</span></li>
-        <li><b>5</b><span>On a CDN miss the file is pulled from R2 once. Files never change, so they're cached for a year. This needs a custom domain on the R2 bucket: <code>r2.dev</code> links are never cached (~0.7 s to first byte) and are rate-limited.</span></li>
+        <li><b>4</b><span>The response carries reel metadata. The player plays the reel's one 1080p MP4 from the Cloudflare CDN, preloads the first ~2 s of the next 5 reels, and keeps what it downloaded in a 256 MB on-device cache (oldest dropped first). For the first page this already happened in the background: 1.5 s after the app opens it <em>warms up</em> page 1 and reel 1, so the tab opens with no spinner and reel 1 plays at once.</span></li>
+        <li><b>5</b><span>On a CDN miss the file is pulled from R2 once. Files never change, so they're cached for a year. This needs a custom domain on the R2 bucket: <code>r2.dev</code> links are never cached (~0.7 s to first byte) and are rate-limited. After connecting one, set <code>CDN_BASE_URL</code> and run <code>scripts/rewrite-media-host.js</code> so existing reels, avatars and trip photos use it too.</span></li>
         <li><b>6</b><span>The app batches views and likes every ~10 s. Engagement does <code>INCR</code> in Redis, and the counter-flush worker writes totals to Postgres each minute. A new like also opens a 10 s notification batch window (see <a href="#notif-h">Notifications at scale</a>).</span></li>
       </ol>
     </article>
@@ -616,7 +616,7 @@ tr.total td.n{font:600 16px var(--display)}
         <li><b>3</b><span>The app uploads the raw video straight to R2, so the API servers stay small and cheap.</span></li>
         <li><b>4</b><span>R2 emits an ObjectCreated event (Cloudflare Queues → bus). If it's missed, the app's "upload complete" call acts as a backup.</span></li>
         <li><b>5</b><span>A transcode worker on Fargate Spot picks up the job.</span></li>
-        <li><b>6</b><span>FFmpeg writes a 1080p MP4, HLS renditions (240/480/720/1080p) and a full-size thumbnail to the public <code>media/</code> bucket.</span></li>
+        <li><b>6</b><span>FFmpeg writes one 1080p MP4 (H.264, at most 30 fps) and a thumbnail (its first frame) to a new folder per encode, <code>media/reels/&lt;id&gt;/&lt;encode&gt;/</code>. HLS renditions are made only with <code>TRANSCODE_HLS=true</code>.</span></li>
         <li><b>7</b><span>Workers mark the reel <code>READY</code>, index it for search and push its ID into followers' feeds. Most creators use fan-out on write; creators with 10k+ followers use fan-out on read.</span></li>
       </ol>
     </article>
@@ -762,7 +762,7 @@ tr.total td.n{font:600 16px var(--display)}
       <tbody>
         <tr><td><strong>PostgreSQL</strong><span class="svc">AWS RDS · PgBouncer</span></td><td>Users, follows, reels metadata, trips, slots, bookings, payments ledger, outbox</td><td>ACID transactions and row locks stop a seat being sold twice. Foreign keys keep the money data consistent.</td><td><span class="pill now">DAY 1</span></td><td>Add a read replica above ~60% CPU or when feed rebuilds slow down writes</td></tr>
         <tr><td><strong>Redis / Valkey</strong><span class="svc">ElastiCache</span></td><td>Feeds, hot reel metadata, view/like counters, seat holds, notification batch windows, rate-limit buckets, OTPs, BullMQ jobs</td><td>Sub-millisecond reads, atomic <code>INCR</code> and <code>SET NX</code>, and TTLs that release a hold automatically</td><td><span class="pill now">DAY 1</span></td><td>Switch to cluster mode when memory passes 70% or traffic exceeds ~100k ops/s</td></tr>
-        <tr><td><strong>Cloudflare R2</strong><span class="svc">+ Cloudflare CDN</span></td><td>Raw uploads (private), HLS renditions, thumbnails, avatars</td><td>S3-compatible API with <strong>no egress fees</strong>. For a video app, egress is the largest bill.</td><td><span class="pill now">DAY 1</span></td><td>Doesn't need replacing; it scales with use</td></tr>
+        <tr><td><strong>Cloudflare R2</strong><span class="svc">+ Cloudflare CDN</span></td><td>Raw uploads (private, kept 30 days), one 1080p MP4 + thumbnail per reel, avatars, trip photos</td><td>S3-compatible API with <strong>no egress fees</strong>. For a video app, egress is the largest bill.</td><td><span class="pill now">DAY 1</span></td><td>Doesn't need replacing; it scales with use</td></tr>
         <tr><td><strong>Search</strong><span class="svc">Postgres FTS → Typesense → OpenSearch</span></td><td>Reels by caption/hashtag, places, creators, agencies</td><td>Typo tolerance and geo filters. Kept in sync from Postgres by the indexer, so it's a read copy (CQRS).</td><td><span class="pill">GROWTH</span></td><td>Move off Postgres FTS when you need typo tolerance or search p95 goes over 200 ms</td></tr>
         <tr><td><strong>Analytics</strong><span class="svc">PostHog → ClickHouse</span></td><td>Watch time, completion rate, creator stats, booking funnel</td><td>Columnar storage scans billions of events in seconds and keeps reporting load off Postgres</td><td><span class="pill">GROWTH</span></td><td>Move to ClickHouse when PostHog costs more than ~$300/mo or you need custom creator dashboards</td></tr>
         <tr><td><strong>ScyllaDB</strong><span class="svc">or Cassandra / Keyspaces</span></td><td>Raw like/view/comment events at very large scale</td><td>Designed for very high write volumes (heavy append-only writes)</td><td><span class="pill later">LATER</span></td><td>Only if engagement writes pass ~20k/s or that table nears a billion rows</td></tr>
@@ -772,12 +772,31 @@ tr.total td.n{font:600 16px var(--display)}
   </div>
 </section>
 
+<section aria-labelledby="reelstore-h">
+  <h2 id="reelstore-h">How a reel is stored</h2>
+  <p class="sub">Redis never holds video. It holds which reels to show and what to say about them; the bytes live in R2, behind the CDN, and on the phone.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Where</th><th>Key / path</th><th>What</th><th>Size</th><th>Kept</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Redis</strong><span class="svc">feed index</span></td><td><code>feed:index:v1</code></td><td>IDs of the newest 1,000 playable reels, in feed order (sorted set). A feed page is the next 10 IDs after the cursor.</td><td>~40 KB</td><td>Refilled from the DB every 10 min; new reels added at once</td></tr>
+        <tr><td><strong>Redis</strong><span class="svc">reel cards</span></td><td><code>reel:card:v1:{id}</code></td><td>Caption, video + thumbnail URLs, creator, agency. Not the counts. 10 per page in one <code>MGET</code>.</td><td>1–2 KB each</td><td>1 h, deleted when the reel changes</td></tr>
+        <tr><td><strong>Redis</strong><span class="svc">counters</span></td><td><code>reel:cnt:v1:{id}</code></td><td>Likes, comments, views (<code>HINCRBY</code>). A worker writes them to the DB every 60 s; likes and comments are recounted from their rows, so drift heals.</td><td>tiny</td><td>7 days after the last change</td></tr>
+        <tr><td><strong>R2</strong><span class="svc">raw (private)</span></td><td><code>reels/{user}/{random}.mp4</code></td><td>The phone's original upload, straight from the app (presigned PUT).</td><td>50–300 MB</td><td>30 days (<code>scripts/r2-lifecycle.js</code>), so a better encoder can be re-run</td></tr>
+        <tr><td><strong>R2</strong><span class="svc">media (public)</span></td><td><code>reels/{id}/{encode}/1080p.mp4</code>, <code>thumb.jpg</code></td><td>The one file the app plays (1080p, H.264, ≤30 fps, capped CRF) and its first frame as the cover.</td><td>~30 MB / min</td><td>Forever. A re-encode writes a new folder, then deletes the old one</td></tr>
+        <tr><td><strong>Phone</strong><span class="svc">expo-video cache</span></td><td>by URL</td><td>Every byte the player downloaded, including the preloaded starts of the next 5 reels.</td><td>≤256 MB</td><td>Oldest watched dropped first</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">Why one MP4 instead of HLS: short reels start faster from one file (no playlist round trips), never switch quality mid-reel, and are cached on the phone (iOS can't cache HLS). HLS copies would store each reel ~2.5× over for a feature the app doesn't use yet. Why a folder per encode: files are served as "never changes, cache 1 year", so a re-encode must get new URLs or phones and the CDN keep the old video.</p>
+</section>
+
 <section aria-labelledby="cache-h">
   <h2 id="cache-h">Where caching happens</h2>
   <p class="sub">Four layers. Each request should stop at the first one that has the answer.</p>
   <div class="layers">
-    <div class="layer"><div class="k">L1 · DEVICE</div><h4>App cache</h4><p>React Query caches API responses. The player prefetches the next 2 reels' first segments, so swipes start instantly.</p><div class="hit">TTL: session · cost $0</div></div>
-    <div class="layer"><div class="k">L2 · EDGE</div><h4>Cloudflare CDN</h4><p>HLS segments, thumbnails, images. Content-hashed URLs with <code>Cache-Control: immutable</code>. Public explore/trip pages cached for 60 s.</p><div class="hit">target hit ratio ≥ 95%</div></div>
+    <div class="layer"><div class="k">L1 · DEVICE</div><h4>App cache</h4><p>React Query caches API responses. The player preloads the first ~2 s of the next 5 reels and keeps the reel you left; every downloaded byte goes into a 256 MB on-device video cache, so rewatching is free.</p><div class="hit">256 MB, oldest dropped first · cost $0</div></div>
+    <div class="layer"><div class="k">L2 · EDGE</div><h4>Cloudflare CDN</h4><p>Reel MP4s, thumbnails, images. Every encode has its own URL, so <code>Cache-Control: immutable</code> is safe. Needs a custom domain on R2 (<code>r2.dev</code> is never cached). Public explore/trip pages cached for 60 s.</p><div class="hit">target hit ratio ≥ 95%</div></div>
     <div class="layer"><div class="k">L3 · APP</div><h4>Redis</h4><p>Cache-aside for feeds, reel cards, trip details and counters. Delete the key when the data is written; add TTL jitter so many keys don't expire at once.</p><div class="hit">target hit ratio ≥ 90%</div></div>
     <div class="layer"><div class="k">L4 · DATABASE</div><h4>Replicas + buffer pool</h4><p>Read replicas take feed rebuilds and explore queries. Size the instance so the working set fits in RAM.</p><div class="hit">primary: writes + money only</div></div>
   </div>
@@ -851,7 +870,7 @@ tr.total td.n{font:600 16px var(--display)}
     </dl></div>
     <div class="cgroup"><h4>Media</h4><dl>
       <dt>Presigned direct uploads</dt><dd>Clients upload straight to R2, so API servers never buffer 200 MB files.</dd>
-      <dt>Adaptive bitrate (HLS)</dt><dd>Four renditions (240p–1080p), so a reel plays on 4G in Spiti as well as on Wi-Fi. The app plays the sharp 1080p MP4 by default.</dd>
+      <dt>Adaptive bitrate (HLS), when needed</dt><dd>Off for now: the app plays one 1080p MP4, which starts faster for short reels and is stored once. <code>TRANSCODE_HLS=true</code> adds 240p–1080p renditions for when the app streams adaptively (e.g. slow 4G in Spiti).</dd>
       <dt>Warm-up + preloading</dt><dd>The app fetches the first page and starts reel 1 before the Reels tab is opened, and always keeps the next 5 reels' first seconds ready, so playback starts instantly.</dd>
       <dt>Spot workers</dt><dd>Transcode jobs can be retried, so cheap preemptible capacity is safe.</dd>
     </dl></div>
@@ -874,7 +893,7 @@ tr.total td.n{font:600 16px var(--display)}
   <div class="two">
     <ol class="steps">
       <li><div><strong>Move reel uploads to R2 with presigned URLs</strong><span>Vercel's filesystem is temporary, so files in <code>uploads/reels</code> are lost on redeploy. This is the most urgent fix.</span></div></li>
-      <li><div><strong>Add a transcode worker and serve HLS through the CDN</strong><span>Replace raw MP4 playback, which cuts startup time and data use on mobile.</span></div></li>
+      <li><div><strong>Add a transcode worker and serve a 1080p MP4 through the CDN</strong><span>Replaces playing the phone's raw file: every reel plays on every phone (HDR and 10-bit converted), at a predictable size. HLS stays optional (<code>TRANSCODE_HLS</code>).</span></div></li>
       <li><div><strong>Move the API from Vercel functions to ECS Fargate</strong><span>Long-lived processes keep DB pools warm and can run BullMQ workers. The Express code moves as-is.</span></div></li>
       <li><div><strong>Put bookings and payments in PostgreSQL first</strong><span>Then move users, reels and trips over in stages. MongoDB transactions can work as a stopgap, but row locks, constraints and the ledger fit Postgres better.</span></div></li>
       <li><div><strong>Add Redis for feeds, holds and rate limits, then Razorpay webhooks + outbox</strong><span>After this, the booking flow can't double-sell and the feed reads from cache.</span></div></li>
@@ -915,7 +934,7 @@ tr.total td.n{font:600 16px var(--display)}
       <thead><tr><th>Section</th><th>Tier 1 · 100–1k</th><th>Tier 2 · 1k–10k</th><th>Tier 3 · 10k–100k</th><th>Tier 4 · 100k–1M</th></tr></thead>
       <tbody>
         <tr><td><strong>Edge, WAF, CDN</strong></td><td><b class="amt">$0</b><span class="svc">Cloudflare Free</span></td><td><b class="amt">$0</b><span class="svc">Cloudflare Free</span></td><td><b class="amt">$25</b><span class="svc">Cloudflare Pro (WAF rules)</span></td><td><b class="amt">$250</b><span class="svc">Cloudflare Business</span></td></tr>
-        <tr><td><strong>Video storage</strong></td><td><b class="amt">$0</b><span class="svc">R2 free tier (≤10 GB; raw deleted after transcode)</span></td><td><b class="amt">$2</b><span class="svc">R2 · ~75 GB</span></td><td><b class="amt">$16</b><span class="svc">R2 · ~750 GB + ops</span></td><td><b class="amt">$285</b><span class="svc">R2 · ~15 TB + ops</span></td></tr>
+        <tr><td><strong>Video storage</strong></td><td><b class="amt">$0</b><span class="svc">R2 free tier (≤10 GB; originals kept 30 days)</span></td><td><b class="amt">$2</b><span class="svc">R2 · ~75 GB</span></td><td><b class="amt">$16</b><span class="svc">R2 · ~750 GB + ops</span></td><td><b class="amt">$285</b><span class="svc">R2 · ~15 TB + ops</span></td></tr>
         <tr><td><strong>Transcoding</strong></td><td><b class="amt">$0</b><span class="svc">FFmpeg on the API server</span></td><td><b class="amt">$3</b><span class="svc">Fargate Spot, on demand</span></td><td><b class="amt">$15</b><span class="svc">Fargate Spot workers</span></td><td><b class="amt">$150</b><span class="svc">Fargate Spot workers</span></td></tr>
         <tr><td><strong>API compute</strong></td><td><b class="amt">$13</b><span class="svc">1× EC2 t4g.small (API + Redis + worker)</span></td><td><b class="amt">$26</b><span class="svc">2× EC2 t4g.small</span></td><td><b class="amt">$120</b><span class="svc">2–4 Fargate ARM tasks, autoscaled</span></td><td><b class="amt">$700</b><span class="svc">10–20 Fargate tasks + Savings Plan</span></td></tr>
         <tr><td><strong>Load balancing</strong></td><td><b class="amt">$0</b><span class="svc">Cloudflare proxy → one server</span></td><td><b class="amt">$5</b><span class="svc">Cloudflare Load Balancing</span></td><td><b class="amt">$20</b><span class="svc">AWS ALB</span></td><td><b class="amt">$60</b><span class="svc">AWS ALB</span></td></tr>
