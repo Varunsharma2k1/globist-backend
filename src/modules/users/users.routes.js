@@ -9,6 +9,28 @@ const { asyncHandler } = require('../../shared/http');
 const follows = require('./follow.service');
 const accounts = require('./account.service');
 
+// Usernames: 3–30 chars, a–z, 0–9, "." and "_"; no leading/trailing or double dot.
+const USERNAME_RE = /^[a-z0-9._]{3,30}$/;
+const badDots = (u) => /^\.|\.$|\.\./.test(u);
+const cleanUsername = (raw) => (typeof raw === 'string' ? raw.trim().toLowerCase().replace(/^@/, '') : null);
+
+// GET /api/users/username-available?u=riya.travels -> { available, message? }
+// Checked while you type in Edit profile (like Instagram). Your own current
+// username counts as available. Only an indexed lookup, so it's fast.
+router.get(
+  '/username-available',
+  auth,
+  rateLimit({ name: 'username-check', max: 120 }),
+  asyncHandler(async (req, res) => {
+    const u = cleanUsername(req.query.u);
+    if (!u || !USERNAME_RE.test(u) || badDots(u)) {
+      return res.json({ available: false, message: '3–30 letters, numbers, "." or "_"' });
+    }
+    const taken = await User.exists({ username: u, _id: { $ne: req.user._id } });
+    res.json(taken ? { available: false, message: 'That username is taken' } : { available: true });
+  })
+);
+
 // GET /api/users/profile
 router.get('/profile', auth, async (req, res, next) => {
   try {
@@ -27,22 +49,26 @@ router.put('/profile', auth, async (req, res, next) => {
   try {
     // Only these fields, only plain strings, with length limits.
     const body = req.body || {};
-    const LIMITS = { name: 80, bio: 160, location: 80 };
+    // bio: up to 160 characters you see, plus room for the **bold** / *italic* /
+    // [link](url) marks and long link addresses (see RichText in the app).
+    const LIMITS = { name: 80, bio: 1000, location: 80 };
     const updates = {};
     for (const [key, max] of Object.entries(LIMITS)) {
       if (body[key] === undefined) continue;
       if (typeof body[key] !== 'string') return res.status(400).json({ message: `${key} must be text` });
-      const value = body[key].trim();
+      // The bio is kept exactly as typed (spaces, line breaks, formatting
+      // marks); the other fields are trimmed.
+      const value = key === 'bio' ? body[key] : body[key].trim();
       if (value.length > max) return res.status(400).json({ message: `${key} is too long (max ${max})` });
       if (key === 'name' && !value) return res.status(400).json({ message: 'Name can’t be empty' });
       updates[key] = value;
     }
     if (body.username !== undefined) {
       // 3–30 chars: a–z, 0–9, "." and "_"; no leading/trailing or double dot.
-      const u = typeof body.username === 'string' ? body.username.trim().toLowerCase().replace(/^@/, '') : null;
+      const u = cleanUsername(body.username);
       if (u === '') {
         updates.username = undefined;
-      } else if (!u || !/^[a-z0-9._]{3,30}$/.test(u) || /^\.|\.$|\.\./.test(u)) {
+      } else if (!u || !USERNAME_RE.test(u) || badDots(u)) {
         return res.status(400).json({
           code: 'INVALID_USERNAME',
           message: 'Username: 3–30 letters, numbers, "." or "_"',

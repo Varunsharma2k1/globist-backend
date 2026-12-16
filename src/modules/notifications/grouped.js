@@ -19,11 +19,16 @@
  *     tape's like count, the latest likers) and bumps the row to the top
  *     of the inbox, unread again.
  *
- *  3. PUSH ONLY AT THRESHOLDS: 1, 10, 25, 50, then doubling (100, 200,
- *     400…). If the count jumps past several at once (3 → 60), only one
+ *  3. LIKES NEVER PUSH (tape likes, comment likes): they only update the
+ *     inbox row. Follows push only at thresholds: 1, 10, 25, 50, then
+ *     doubling (100, 200, 400…). If the count jumps past several at once (3 → 60), only one
  *     push goes out, for the highest one (50). A row remembers the highest
  *     threshold it pushed (`pushedTier`) and an atomic update guards it, so
  *     a retried or duplicate job can never push twice.
+ *
+ *  4. WHO'S NAMED: of the recent likers, people the owner follows are
+ *     named first ("Riya and 24 others", Riya being a friend), like
+ *     Instagram. Everyone else is still named, never "someone".
  *
  * ── Availability over consistency (on purpose) ──────────────────────────
  *  - The inbox count lags reality by up to BATCH_MS. Fine for a feed.
@@ -39,7 +44,6 @@ const { cache } = require('../../infra/redis');
 const { enqueue, QUEUES } = require('../../infra/queue');
 const Notification = require('./notification.model');
 const User = require('../users/user.model');
-const Reel = require('../reels/reel.model');
 const Like = require('../reels/like.model');
 const Follow = require('../users/follow.model');
 const Comment = require('../reels/comment.model');
@@ -54,6 +58,30 @@ const BATCH_MS = Number(process.env.NOTIFY_BATCH_MS) || 10 * 1000;
 // window instead of the group being stuck forever.
 const WINDOW_TTL_SEC = Math.ceil((BATCH_MS * 3) / 1000);
 const ACTORS_SHOWN = 3; // avatars/names kept on the row ("Riya, Kabir and 22 others")
+// How many of the newest likers to look at when choosing whose names to
+// show (people you follow go first). Bounded, so a tape with 100k likes
+// costs the same as one with 50.
+const RECENT_LOOKED_AT = 50;
+
+/**
+ * Instagram-style naming: of the recent likers, people the owner FOLLOWS
+ * are named first ("your friend Riya and 24 others"), then everyone else,
+ * newest first within each. One extra query, on the follower+following
+ * unique index, for at most RECENT_LOOKED_AT ids.
+ *
+ * @param owner   - who gets the notification
+ * @param likerIds - recent likers, newest first
+ */
+async function followedFirst(owner, likerIds) {
+  if (!likerIds.length) return [];
+  const followed = await Follow.find({ follower: owner, following: { $in: likerIds } })
+    .select('following')
+    .lean();
+  const isFollowed = new Set(followed.map((f) => String(f.following)));
+  const mine = likerIds.filter((id) => isFollowed.has(String(id)));
+  const others = likerIds.filter((id) => !isFollowed.has(String(id)));
+  return [...mine, ...others].slice(0, ACTORS_SHOWN);
+}
 
 /** Push thresholds: 1, 10, 25, 50, 100, 200, 400… (doubling after 50). */
 function tierFor(count) {
@@ -65,11 +93,6 @@ function tierFor(count) {
   while (tier * 2 <= count) tier *= 2;
   return tier;
 }
-
-const placeOf = (location) =>
-  String(location || '')
-    .split(',')[0]
-    .trim();
 
 /** "Riya", "Riya and 1 other", "Riya and 24 others". */
 function whoText(name, count) {
@@ -89,17 +112,18 @@ const KINDS = {
         // Newest likers, not counting the owner's own like (index: reel+createdAt).
         Like.find({ reel, user: { $ne: user } })
           .sort({ createdAt: -1 })
-          .limit(ACTORS_SHOWN)
+          .limit(RECENT_LOOKED_AT)
           .select('user')
           .lean(),
       ]);
       const ownLike = await Like.exists({ reel, user });
-      return { count: Math.max(0, likes - (ownLike ? 1 : 0)), actors: latest.map((l) => l.user) };
+      const actors = await followedFirst(
+        user,
+        latest.map((l) => l.user)
+      );
+      return { count: Math.max(0, likes - (ownLike ? 1 : 0)), actors };
     },
-    async pushText({ reel }, name, count) {
-      const where = placeOf((await Reel.findById(reel).select('location').lean())?.location);
-      return `${whoText(name, count)} liked your tape${where ? ` from ${where}` : ''} ❤️`;
-    },
+    push: false, // inbox only: a phone buzz per like isn't worth it
     fields: ({ reel }) => ({ reel }),
   },
 
@@ -127,16 +151,20 @@ const KINDS = {
         Comment.findById(comment).select('likes text').lean(),
         CommentLike.find({ comment, user: { $ne: user } }) // index: comment+createdAt
           .sort({ createdAt: -1 })
-          .limit(ACTORS_SHOWN)
+          .limit(RECENT_LOOKED_AT)
           .select('user')
           .lean(),
       ]);
       if (!doc) return { count: 0, actors: [] }; // comment deleted meanwhile
       const ownLike = await CommentLike.exists({ comment, user });
       const count = Math.max(0, (doc.likes || 0) - (ownLike ? 1 : 0));
-      return { count, actors: latest.map((l) => l.user), text: (doc.text || '').slice(0, 120) };
+      const actors = await followedFirst(
+        user,
+        latest.map((l) => l.user)
+      );
+      return { count, actors, text: (doc.text || '').slice(0, 120) };
     },
-    pushText: (_group, name, count) => `${whoText(name, count)} liked your comment`,
+    push: false, // inbox only, like tape likes
     fields: ({ reel }, state) => ({ reel, text: state.text }),
   },
 };
@@ -209,7 +237,7 @@ async function processGroupJob({ data: group }) {
         type: group.type,
         count,
         actors,
-        actor: actors[0], // newest person, for screens that show a single name
+        actor: actors[0], // the person named first (someone you follow, if any)
         read: false, // new activity → unread again, back to the top
         lastActivityAt: new Date(),
         ...kind.fields(group, state),
@@ -219,8 +247,9 @@ async function processGroupJob({ data: group }) {
 
   // Push only when a NEW threshold is reached. The `pushedTier < tier`
   // condition makes this atomic: of two racing jobs, only one updates.
+  // Kinds with `push: false` (likes) stay in the inbox and never buzz the phone.
   const tier = tierFor(count);
-  if (tier > (row.pushedTier || 0)) {
+  if (kind.push !== false && tier > (row.pushedTier || 0)) {
     const won = await Notification.updateOne(
       { _id: row._id, pushedTier: { $lt: tier } },
       { $set: { pushedTier: tier } }
