@@ -52,6 +52,8 @@ const spotSchema = new Schema(
     imageUrl: { type: String, default: '' },
     imageCredit: { type: String, default: '' }, // "Author · CC BY-SA 4.0"
     blurb: { type: String, default: '' },
+    // "Top things" on the spot page: [{ name: 'Key Monastery', note: 'one line' }].
+    highlights: [{ _id: false, name: String, note: String }],
     rank: { type: Number, default: 99 }, // curated fallback order until data takes over
     // 'news' = found by the hub news job for states without curated spots.
     source: { type: String, enum: ['curated', 'news'], default: 'curated' },

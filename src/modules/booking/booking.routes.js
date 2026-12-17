@@ -69,6 +69,13 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
         ? await User.exists({ _id: referredBy })
         : null;
 
+    // Trips priced by room sharing must name one of their options, so the
+    // traveller is never charged a different rate than the one they picked.
+    const offered = (trip.occupancyPricing || []).map((o) => o.occupancy);
+    if (offered.length && !offered.includes(occupancy)) {
+      return res.status(400).json({ code: 'PICK_OCCUPANCY', message: 'Pick a room sharing option for this trip' });
+    }
+
     const numAdults = Math.min(Math.max(parseInt(adults, 10) || 1, 1), 20);
     const numChildren = Math.min(Math.max(parseInt(children, 10) || 0, 0), 20);
     const price = quote(trip, {

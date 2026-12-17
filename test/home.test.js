@@ -118,3 +118,24 @@ test('reel by id: playable only, 404 otherwise', async () => {
   assert.equal((await call('/reels/000000000000000000000000')).status, 404);
   assert.equal((await call('/reels/not-an-id')).status, 404);
 });
+
+test('tape of the day = most likes today (IST); yesterday’s likes don’t count', async () => {
+  const Like = require('../src/modules/reels/like.model');
+  const { tapeOfDay } = require('../src/modules/home/home.service');
+  const u = await User.findOne({ name: 'Meera' });
+  const [quiet, old] = await Reel.create([
+    { user: u._id, mediaUrl: 'https://x/q.mp4', status: 'ready', views: 1, caption: 'quiet one' },
+    { user: u._id, mediaUrl: 'https://x/o.mp4', status: 'ready', views: 1, caption: 'yesterday hit' },
+  ]);
+  const fans = await User.create(
+    [0, 1, 2, 3].map((i) => ({ name: `Fan ${i}`, email: `fan${Date.now()}${i}@t.dev`, password: 'home-test-pass-1' }))
+  );
+  const now = new Date();
+  await Like.create([
+    ...fans.slice(0, 2).map((f) => ({ user: f._id, reel: quiet._id })),
+    ...fans.map((f) => ({ user: f._id, reel: old._id, createdAt: new Date(now - 2 * DAY) })),
+  ]);
+  const tape = await tapeOfDay(now);
+  assert.equal(tape.id, String(quiet._id));
+  assert.equal(tape.likesToday, 2);
+});
