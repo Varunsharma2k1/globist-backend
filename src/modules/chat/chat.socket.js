@@ -67,8 +67,8 @@ function attachSocket(httpServer, { origins }) {
 
     socket.on(
       'message:send',
-      handler(async ({ conversationId, text, clientId }) => {
-        const { message } = await chat.sendMessage(conversationId, userId, { text, clientId });
+      handler(async ({ conversationId, text, clientId, reelId }) => {
+        const { message } = await chat.sendMessage(conversationId, userId, { text, clientId, reelId });
         return { message };
       })
     );

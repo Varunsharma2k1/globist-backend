@@ -40,4 +40,5 @@ module.exports = [
   ['/api/daily', require('./daily/daily.routes').daily], // admin: run the 6 AM AI job now
   ['/j', require('./plans/joinPage')], // invite link web fallback (not under /api)
   ['/p', require('./booking/passJoinPage')], // pass link web fallback
+  ['/t', require('./reels/reelLinkPage').router], // tape link web fallback ("Copy link")
 ];

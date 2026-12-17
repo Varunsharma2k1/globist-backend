@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { auth } = require('../../shared/middleware/auth');
 const chat = require('./chat.service');
+const share = require('./share.service');
 
 router.use(auth);
 
@@ -27,6 +28,14 @@ router.get(
   '/unread',
   wrap(async (req, res) => {
     res.json({ unread: await chat.unreadTotal(req.user._id) });
+  })
+);
+
+// GET /api/chat/share-targets?q=  → who to show in the "send tape to" sheet
+router.get(
+  '/share-targets',
+  wrap(async (req, res) => {
+    res.json(await share.shareTargets(req.user._id, req.query));
   })
 );
 
