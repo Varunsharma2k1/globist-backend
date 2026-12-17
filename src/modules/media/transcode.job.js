@@ -149,6 +149,9 @@ const DECODE = ['-threads', '1'];
 // Bitrate cap for one rendition, plus the matching decoder buffer.
 const rateArgs = (r) => ['-maxrate', `${r.maxrate}k`, '-bufsize', `${r.maxrate * 2}k`];
 const AAC = ['-c:a', 'aac', '-b:a', '128k', '-ac', '2'];
+// A tape posted with "Sound off" gets no audio track at all ("-an"), so the
+// sound can't come back in any player, download or share.
+const audioArgs = (muted) => (muted ? ['-an'] : AAC);
 
 const run = (args) =>
   new Promise((resolve, reject) => {
@@ -177,7 +180,7 @@ async function uploadDir(dir, prefix) {
 }
 
 /** HLS renditions + master playlist into `out` (step 2 of processTranscodeJob). */
-async function writeHls({ out, topMp4, top, renditions, info, sdr, zscale }) {
+async function writeHls({ out, topMp4, top, renditions, info, sdr, zscale, muted }) {
   const hls = (name) => [
     '-hls_time',
     '4',
@@ -197,16 +200,18 @@ async function writeHls({ out, topMp4, top, renditions, info, sdr, zscale }) {
       videoFilter(sdr, r.short, zscale),
       ...X264,
       ...rateArgs(r),
-      ...AAC,
+      ...audioArgs(muted),
       ...hls(r.name),
     ]);
   }
+  // No audio track -> don't promise one (mp4a) to the player.
+  const codecs = muted ? 'avc1.640028' : 'avc1.640028,mp4a.40.2';
   const master = [
     '#EXTM3U',
     ...renditions.flatMap((r) => {
       const [w, h] = outputSize(info, r.short);
       return [
-        `#EXT-X-STREAM-INF:BANDWIDTH=${(r.maxrate + 128) * 1000},RESOLUTION=${w}x${h},CODECS="avc1.640028,mp4a.40.2"`,
+        `#EXT-X-STREAM-INF:BANDWIDTH=${(r.maxrate + 128) * 1000},RESOLUTION=${w}x${h},CODECS="${codecs}"`,
         `${r.name}.m3u8`,
       ];
     }),
@@ -258,7 +263,7 @@ async function processTranscodeJob({ data }) {
         videoFilter(info, top.short, zscale),
         ...X264,
         ...rateArgs(top),
-        ...AAC,
+        ...audioArgs(reel.muted),
         '-movflags',
         '+faststart',
         topMp4,
@@ -271,7 +276,7 @@ async function processTranscodeJob({ data }) {
       //    every reel ~2.5 times over. (When on: the top rendition is the MP4
       //    cut into 4 s pieces with no second encode; smaller ones are made
       //    from that MP4, which is quicker than decoding a 4K upload again.)
-      if (env.transcodeHls) await writeHls({ out, topMp4, top, renditions, info, sdr, zscale });
+      if (env.transcodeHls) await writeHls({ out, topMp4, top, renditions, info, sdr, zscale, muted: reel.muted });
 
       // 3. Thumbnail = the video's FIRST frame (Instagram's default cover).
       //    The app shows it until the video draws that same frame, so the
@@ -295,7 +300,8 @@ async function processTranscodeJob({ data }) {
     } else {
       if (isVideo) {
         // Dev only (the Docker image installs FFmpeg): the phone's original
-        // file is served as is. Full size, but no 1080p version, no cover
+        // file is served as is (a "Sound off" tape keeps its audio track
+        // here, but the app still plays it silent: see reel.muted). Full size, but no 1080p version, no cover
         // picture, and HDR / 10-bit phone video won't play on budget phones.
         logger.warn('ffmpeg not installed: serving the original upload unconverted (install ffmpeg for 1080p)', {
           reelId,
@@ -333,4 +339,7 @@ async function processTranscodeJob({ data }) {
   }
 }
 
-module.exports = { processTranscodeJob, _internal: { probe, videoFilter, outputSize, RENDITIONS, X264, hasZscale } };
+module.exports = {
+  processTranscodeJob,
+  _internal: { probe, videoFilter, outputSize, audioArgs, RENDITIONS, X264, hasZscale },
+};

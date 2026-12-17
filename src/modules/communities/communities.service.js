@@ -3,6 +3,7 @@
  * The community catalogue (names, covers) ships in the app; the server only
  * accepts the known slugs below so nobody can invent communities.
  */
+const { parseCursor, olderThan, newerThan, pageSize, page } = require('../../shared/cursor');
 const mongoose = require('mongoose');
 const { HttpError } = require('../../shared/http');
 const presence = require('../../shared/presence');
@@ -82,18 +83,46 @@ async function leave(user, slug) {
   return { joined: false };
 }
 
+/** Older app builds: the latest 100 posts as a plain array. */
 async function listPosts(slug, viewerId) {
+  return (await listPostsPage(slug, viewerId, { limit: 100 })).posts;
+}
+
+/**
+ * A community's posts, newest first, one page at a time.
+ * Next page: `cursor` = the returned `nextCursor`.
+ * @returns {{ posts: Array, nextCursor: string|null }}
+ */
+async function listPostsPage(slug, viewerId, { cursor, limit } = {}) {
   assertSlug(slug);
-  const posts = await CommunityPost.find({ community: slug })
-    .sort({ createdAt: -1 })
-    .limit(100)
+  const query = CommunityPost.find({ community: slug, ...olderThan(parseCursor(cursor)) })
+    .sort({ createdAt: -1, _id: -1 }) // uses the { community, createdAt } index
     .populate('user', PUBLIC_USER)
     .lean();
+  const { rows, nextCursor } = await page(query, pageSize(limit, 20, 100));
   const mine = await votesFor(
     viewerId,
-    posts.map((p) => p._id)
+    rows.map((p) => p._id)
   );
-  return posts.map((p) => shape(p, mine, viewerId));
+  return { posts: rows.map((p) => shape(p, mine, viewerId)), nextCursor };
+}
+
+/**
+ * A post's comments, oldest first (a thread reads top to bottom), one page
+ * at a time. Next page: `after` = the returned `nextCursor`.
+ * @returns {{ comments: Array, nextCursor: string|null }}
+ */
+async function listComments(postId, viewerId, { after, limit } = {}) {
+  assertId(postId);
+  const query = CommunityComment.find({ post: postId, ...newerThan(parseCursor(after)) })
+    .sort({ createdAt: 1, _id: 1 }) // uses the { post, createdAt } index
+    .populate('user', PUBLIC_USER)
+    .lean();
+  const { rows, nextCursor } = await page(query, pageSize(limit, 30, 100));
+  return {
+    comments: rows.map((c) => ({ ...c, isMine: String(c.user?._id) === String(viewerId) })),
+    nextCursor,
+  };
 }
 
 async function createPost(user, slug, body = {}) {
@@ -112,20 +141,20 @@ async function createPost(user, slug, body = {}) {
   return shape(full, new Map(), user._id);
 }
 
-async function getPost(postId, viewerId) {
+/**
+ * One post with the first page of its comments. `commentsNextCursor`
+ * fetches the rest (listComments). Older app builds (no `paged`) get up to
+ * 500 comments at once, as before.
+ */
+async function getPost(postId, viewerId, { paged } = {}) {
   assertId(postId);
   const post = await CommunityPost.findById(postId).populate('user', PUBLIC_USER).lean();
   if (!post) throw new HttpError(404, 'Post not found');
-  const comments = await CommunityComment.find({ post: postId })
-    .sort({ createdAt: 1 })
-    .limit(500)
-    .populate('user', PUBLIC_USER)
-    .lean();
-  const mine = await votesFor(viewerId, [post._id]);
-  return {
-    ...shape(post, mine, viewerId),
-    comments: comments.map((c) => ({ ...c, isMine: String(c.user?._id) === String(viewerId) })),
-  };
+  const [{ comments, nextCursor }, mine] = await Promise.all([
+    listComments(postId, viewerId, { limit: paged ? 30 : 500 }),
+    votesFor(viewerId, [post._id]),
+  ]);
+  return { ...shape(post, mine, viewerId), comments, commentsNextCursor: nextCursor };
 }
 
 async function addComment(user, postId, text) {
@@ -177,6 +206,8 @@ module.exports = {
   join,
   leave,
   listPosts,
+  listPostsPage,
+  listComments,
   createPost,
   getPost,
   addComment,

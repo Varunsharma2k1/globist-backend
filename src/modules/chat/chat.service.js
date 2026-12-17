@@ -12,6 +12,7 @@ const Conversation = require('./conversation.model');
 const Message = require('./message.model');
 const User = require('../users/user.model');
 const Agency = require('../trips/agency.model');
+const Reel = require('../reels/reel.model');
 const notifications = require('../notifications/notifications.service');
 
 let io = null;
@@ -26,10 +27,60 @@ const emitToUser = (userId, event, payload) => {
   if (io) io.to(`user:${userId}`).emit(event, payload);
 };
 
+const { parseCursor, olderThan, pageSize, page } = require('../../shared/cursor');
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 const isId = (v) => mongoose.isValidObjectId(v);
 
 const USER_FIELDS = 'name avatar role explorerTier isVerified';
+
+// ── Shared tapes (reels) inside chat ────────────────────────────────────────
+// Only what the chat bubble needs to draw a preview card, nothing private.
+const REEL_CARD_FIELDS = 'caption location thumbnailUrl mediaUrl hlsUrl imageType status user';
+
+/**
+ * Turns a reel document into the small card the chat bubble shows.
+ * Returns null when the tape can't be played any more (deleted, failed
+ * transcode): the app then shows "Tape unavailable".
+ */
+function reelCard(reel) {
+  if (!reel) return null;
+  const playable = ['ready', null, undefined].includes(reel.status) && Boolean(reel.mediaUrl);
+  if (!playable) return null;
+  return {
+    _id: reel._id,
+    caption: reel.caption || '',
+    location: reel.location || '',
+    thumbnailUrl: reel.thumbnailUrl || '',
+    // The video itself, so the app can start downloading it while the card
+    // is on screen (before the tap), like Instagram. Same URL the feed sends.
+    mediaUrl: reel.mediaUrl,
+    imageType: reel.imageType || '',
+    creator: reel.user ? { _id: reel.user._id, name: reel.user.name, avatar: reel.user.avatar || '' } : null,
+  };
+}
+
+/** Loads the cards for many reel ids at once (one query) → Map(id → card). */
+async function loadReelCards(reelIds) {
+  if (!reelIds.length) return new Map();
+  const reels = await Reel.find({ _id: { $in: reelIds } })
+    .select(REEL_CARD_FIELDS)
+    .populate('user', 'name avatar')
+    .lean();
+  return new Map(reels.map((r) => [String(r._id), reelCard(r)]));
+}
+
+/**
+ * Replaces each reel message's `reel` id with its card (or null if gone).
+ * Text messages pass through untouched.
+ */
+async function attachReelCards(messages) {
+  const ids = messages.filter((m) => m.kind === 'reel' && m.reel).map((m) => m.reel);
+  const cards = await loadReelCards(ids);
+  return messages.map((m) => (m.kind === 'reel' ? { ...m, reel: cards.get(String(m.reel)) || null } : m));
+}
+
+/** What the inbox row and push notification say for a message. */
+const previewText = (kind, text) => (kind === 'reel' ? text || 'Shared a tape' : text);
 
 /** Shapes a conversation for one viewer: the other person, their unread count. */
 function serializeConversation(conv, viewerId) {
@@ -83,13 +134,29 @@ async function getConversationFor(conversationId, userId) {
   return conv;
 }
 
+/**
+ * Your chats, most recent activity first (a new message bumps `updatedAt`).
+ * Called with no options (share sheet, old app builds): the first 100, as
+ * a plain array. The inbox pages through them instead:
+ * listConversationsPage(me, { cursor, limit }) → { conversations, nextCursor }.
+ */
 async function listConversations(userId) {
-  const convs = await Conversation.find({ participants: userId })
-    .sort({ updatedAt: -1 })
-    .limit(100)
+  return (await listConversationsPage(userId, { limit: 100 })).conversations;
+}
+
+/**
+ * One page of the inbox. Next page: pass the returned `nextCursor`.
+ * (A chat that gets a new message while you scroll jumps to the top: it
+ * won't show up twice, you'll see it there on the next refresh.)
+ */
+async function listConversationsPage(userId, { cursor, limit } = {}) {
+  const size = pageSize(limit, 30, 100);
+  const query = Conversation.find({ participants: userId, ...olderThan(parseCursor(cursor), 'updatedAt') })
+    .sort({ updatedAt: -1, _id: -1 }) // uses the { participants, updatedAt } index
     .populate('participants', USER_FIELDS)
     .populate('agency', 'name isVerified');
-  return convs.map((c) => serializeConversation(c, userId));
+  const { rows, nextCursor } = await page(query, size, 'updatedAt');
+  return { conversations: rows.map((c) => serializeConversation(c, userId)), nextCursor };
 }
 
 /**
@@ -137,48 +204,80 @@ async function findOrCreateConversation(meId, target) {
   return serializeConversation(await loadConversation(conv._id), meId);
 }
 
-async function listMessages(conversationId, userId, { before, limit = 30 } = {}) {
+/**
+ * One page of a chat, going back in time. First page: the latest messages.
+ * Next page: `before` = the returned `nextCursor` ("<createdAt>_<id>"; a bare
+ * date from older app builds still works). Messages come oldest-first, ready
+ * to draw; `hasMore` is kept for older app builds.
+ */
+async function listMessages(conversationId, userId, { before, limit } = {}) {
   await getConversationFor(conversationId, userId);
-  const q = { conversation: conversationId };
-  if (before && !Number.isNaN(Date.parse(before))) q.createdAt = { $lt: new Date(before) };
-  const size = Math.min(Math.max(Number(limit) || 30, 1), 100);
-  const msgs = await Message.find(q)
-    .sort({ createdAt: -1 })
-    .limit(size + 1)
+  const size = pageSize(limit, 30, 100);
+  const query = Message.find({ conversation: conversationId, ...olderThan(parseCursor(before)) })
+    .sort({ createdAt: -1, _id: -1 })
     .lean();
-  const hasMore = msgs.length > size;
-  // Oldest first for rendering.
-  return { messages: msgs.slice(0, size).reverse(), hasMore };
+  const { rows, nextCursor } = await page(query, size);
+  // Oldest first for rendering; shared tapes get their preview card.
+  return { messages: await attachReelCards(rows.reverse()), hasMore: Boolean(nextCursor), nextCursor };
 }
 
-async function sendMessage(conversationId, senderId, { text, clientId } = {}) {
+/**
+ * Sends a message into a conversation the sender is part of.
+ *   { text }                → a normal text message
+ *   { reelId, text? }       → shares a tape; text is an optional note
+ * Returns { message, duplicate }; `message.reel` is the tape's card.
+ */
+async function sendMessage(conversationId, senderId, { text, clientId, reelId } = {}) {
   const body = typeof text === 'string' ? text.trim() : '';
-  if (!body) throw httpError(400, 'Message text is required');
   if (body.length > 4000) throw httpError(400, 'Message is too long');
+
+  // 1. Work out what kind of message this is, and check it's valid.
+  let kind = 'text';
+  let card = null;
+  if (reelId !== undefined && reelId !== null) {
+    if (!isId(reelId)) throw httpError(404, 'Tape not found');
+    card = (await loadReelCards([reelId])).get(String(reelId));
+    if (!card) throw httpError(404, 'Tape not found'); // missing or not playable
+    kind = 'reel';
+  } else if (!body) {
+    throw httpError(400, 'Message text is required');
+  }
 
   const conv = await getConversationFor(conversationId, senderId);
   const cid = typeof clientId === 'string' && clientId ? clientId.slice(0, 64) : undefined;
+  // Duplicates are returned as stored, with their tape card attached.
+  const findDuplicate = async () => {
+    const found = await Message.findOne({ conversation: conv._id, sender: senderId, clientId: cid }).lean();
+    return found ? (await attachReelCards([found]))[0] : null;
+  };
 
-  // Idempotent retry: same clientId from same sender returns the stored copy.
+  // 2. Idempotent retry: same clientId from same sender returns the stored copy.
   if (cid) {
-    const existing = await Message.findOne({ conversation: conv._id, sender: senderId, clientId: cid }).lean();
+    const existing = await findDuplicate();
     if (existing) return { message: existing, duplicate: true };
   }
 
+  // 3. Save it.
   let message;
   try {
     message = (
-      await Message.create({ conversation: conv._id, sender: senderId, text: body, clientId: cid })
+      await Message.create({
+        conversation: conv._id,
+        sender: senderId,
+        kind,
+        text: body,
+        reel: kind === 'reel' ? reelId : undefined,
+        clientId: cid,
+      })
     ).toObject();
   } catch (err) {
-    if (err.code === 11000 && cid) {
-      return {
-        message: await Message.findOne({ conversation: conv._id, sender: senderId, clientId: cid }).lean(),
-        duplicate: true,
-      };
-    }
+    if (err.code === 11000 && cid) return { message: await findDuplicate(), duplicate: true };
     throw err;
   }
+  if (kind === 'reel') message.reel = card; // the app gets the card, not a bare id
+
+  // 4. Update the inbox row, then tell everyone in the chat (socket + push).
+  const preview = previewText(kind, body);
 
   const inc = {};
   for (const p of conv.participants) {
@@ -188,7 +287,7 @@ async function sendMessage(conversationId, senderId, { text, clientId } = {}) {
     conv._id,
     {
       $set: {
-        lastMessage: { text: body, sender: senderId, createdAt: message.createdAt },
+        lastMessage: { text: preview, sender: senderId, createdAt: message.createdAt },
         [`lastReadAt.${senderId}`]: message.createdAt,
         [`unread.${senderId}`]: 0,
       },
@@ -221,7 +320,7 @@ async function sendMessage(conversationId, senderId, { text, clientId } = {}) {
           updated.kind === 'group'
             ? `${sender?.name || 'Someone'} · ${updated.title || 'Group plan'}`
             : sender?.name || 'New message',
-        body: body.length > 120 ? `${body.slice(0, 117)}…` : body,
+        body: preview.length > 120 ? `${preview.slice(0, 117)}…` : preview,
         data: { type: 'chat', conversationId: String(conv._id) },
       })
       .catch(() => {});
@@ -293,6 +392,7 @@ module.exports = {
   emitToUser,
   getConversationFor,
   listConversations,
+  listConversationsPage,
   findOrCreateConversation,
   listMessages,
   sendMessage,

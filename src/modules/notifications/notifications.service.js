@@ -3,6 +3,7 @@
  * delivery happens on the NOTIFY queue so a slow FCM/SMS/SES call never
  * blocks a request. Channels: push always; sms/email when asked.
  */
+const { parseCursor, olderThan, pageSize, page } = require('../../shared/cursor');
 const User = require('../users/user.model');
 const Notification = require('./notification.model');
 const { enqueue, QUEUES } = require('../../infra/queue');
@@ -146,13 +147,33 @@ function recordSafe(n) {
   record(n).catch(() => {});
 }
 
+/**
+ * The inbox's notifications, newest activity first, one page at a time.
+ * Next page: `cursor` = the returned `nextCursor` ("<lastActivityAt>_<id>").
+ * Grouped rows (likes/follows) jump back to the top on new activity, so
+ * the list is sorted (and paged) by lastActivityAt, not createdAt. A row
+ * that jumps up while you scroll isn't shown twice; it's at the top on the
+ * next refresh.
+ * @returns {{ notifications: Array, nextCursor: string|null }}
+ */
+async function listPage(userId, { cursor, limit } = {}) {
+  const size = pageSize(limit, 30, 100);
+  const query = listQuery({ user: userId, ...olderThan(parseCursor(cursor), 'lastActivityAt') });
+  const { rows, nextCursor } = await page(query, size, 'lastActivityAt');
+  return { notifications: rows, nextCursor };
+}
+
+/** Older app builds: the latest 50 (or `limit`), as a plain array. */
 async function list(userId, { limit = 50 } = {}) {
+  return listQuery({ user: userId }).limit(Math.min(Number(limit) || 50, 100));
+}
+
+/** The query both share: sort, fields and lookups. */
+function listQuery(filter) {
   return (
-    Notification.find({ user: userId })
-      // Grouped rows (likes/follows) jump back to the top on new activity.
-      // Rows saved before grouping existed have no lastActivityAt: createdAt orders those.
-      .sort({ lastActivityAt: -1, createdAt: -1 })
-      .limit(Math.min(Number(limit) || 50, 100))
+    Notification.find(filter)
+      // Uses the { user, lastActivityAt } index; _id breaks ties.
+      .sort({ lastActivityAt: -1, _id: -1 })
       // Only what the app draws; internal grouping fields stay on the server.
       .select('-groupKey -pushedTier -updatedAt -__v')
       // Each notification stores only ids (who, which tape). The faces and
@@ -179,6 +200,7 @@ const unreadCount = (userId) => Notification.countDocuments({ user: userId, read
 const markAllRead = (userId) => Notification.updateMany({ user: userId, read: false }, { $set: { read: true } });
 
 module.exports = {
+  listPage,
   notify,
   processNotifyJob,
   registerDevice,

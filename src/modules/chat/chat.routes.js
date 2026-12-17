@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { auth } = require('../../shared/middleware/auth');
 const chat = require('./chat.service');
+const share = require('./share.service');
 
 router.use(auth);
 
@@ -14,11 +15,17 @@ const wrap = (fn) => async (req, res, next) => {
   }
 };
 
-// GET /api/chat/conversations
+// GET /api/chat/conversations?cursor=&limit=30 → { conversations, nextCursor }
+// Without `limit` (older app builds): the first 100, as before.
 router.get(
   '/conversations',
   wrap(async (req, res) => {
-    res.json({ conversations: await chat.listConversations(req.user._id) });
+    const { cursor, limit } = req.query;
+    if (!cursor && !limit) {
+      res.json({ conversations: await chat.listConversations(req.user._id), nextCursor: null });
+      return;
+    }
+    res.json(await chat.listConversationsPage(req.user._id, { cursor, limit }));
   })
 );
 
@@ -27,6 +34,14 @@ router.get(
   '/unread',
   wrap(async (req, res) => {
     res.json({ unread: await chat.unreadTotal(req.user._id) });
+  })
+);
+
+// GET /api/chat/share-targets?q=  → who to show in the "send tape to" sheet
+router.get(
+  '/share-targets',
+  wrap(async (req, res) => {
+    res.json(await share.shareTargets(req.user._id, req.query));
   })
 );
 
@@ -39,7 +54,7 @@ router.post(
   })
 );
 
-// GET /api/chat/conversations/:id/messages?before=<iso>&limit=30
+// GET /api/chat/conversations/:id/messages?before=<cursor>&limit=30 → { messages, hasMore, nextCursor }
 router.get(
   '/conversations/:id/messages',
   wrap(async (req, res) => {

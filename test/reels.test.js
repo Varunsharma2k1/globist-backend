@@ -126,3 +126,16 @@ test('a trip that has not ended yet cannot be tagged (protects against cancel-af
   assert.equal(res.status, 409);
   assert.equal(res.data.code, 'TRIP_NOT_FINISHED');
 });
+
+test('"Sound off" tapes: saved as muted, and the transcoder drops the audio', async () => {
+  const me = await newUser();
+  const silent = await post(me.token, { muted: true });
+  assert.equal(silent.status, 201);
+  assert.equal(silent.data.muted, true);
+  assert.equal((await post(me.token)).data.muted, false); // default: with sound
+  assert.equal((await post(me.token, { muted: 'yes' })).data.muted, false); // only a real true counts
+
+  const { audioArgs } = require('../src/modules/media/transcode.job')._internal;
+  assert.deepEqual(audioArgs(true), ['-an']); // no audio track at all
+  assert.ok(audioArgs(false).includes('aac'));
+});

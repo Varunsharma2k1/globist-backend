@@ -189,7 +189,7 @@ tr.total td.n{font:600 16px var(--display)}
     <h1>TripTape system architecture</h1>
     <p class="lede">High-level design for a travel app where short reels drive trip bookings. It can run for about <strong>$23 a month</strong> for the first 1k users and grows to a million monthly users by adding capacity, not by rewriting. Click a flow to follow one request through the system.</p>
   </div>
-  <div class="meta">HLD v1.3 · Dec 2026<br>AWS ap-south-1 (Mumbai) + Cloudflare<br>Node.js · PostgreSQL · Redis · R2</div>
+  <div class="meta">HLD v1.4 · Dec 2026<br>AWS ap-south-1 (Mumbai) + Cloudflare<br>Node.js · PostgreSQL · Redis · R2</div>
 </header>
 
 <figure id="fig" data-flow="all">
@@ -377,6 +377,7 @@ tr.total td.n{font:600 16px var(--display)}
 <text class="s" x="36" y="338">React Native (Expo)</text>
 <text class="s" x="36" y="352">player pool · warm-up</text>
 <text class="s" x="36" y="366">256 MB video cache</text>
+<text class="s" x="36" y="380">saved inbox · chats</text>
 <text class="tag" x="176" y="319" text-anchor="end">L1</text>
 </g>
 <g class="node "><rect x="232" y="300" width="176" height="96" rx="9"/>
@@ -429,8 +430,8 @@ tr.total td.n{font:600 16px var(--display)}
 <text class="s" x="698" y="668">orders · webhooks · refunds</text>
 </g>
 <g class="node "><rect x="686" y="704" width="252" height="56" rx="9"/>
-<text class="t" x="698" y="725">Notifications</text>
-<text class="s" x="698" y="742">grouped likes/follows · push tiers</text>
+<text class="t" x="698" y="725">Notifications &amp; chat</text>
+<text class="s" x="698" y="742">grouped alerts · Socket.IO chat</text>
 </g>
 <g class="node db ">
 <path d="M1072,103 A133.0,7 0 0 1 1338,103 V207 A133.0,7 0 0 1 1072,207 Z"/>
@@ -753,6 +754,128 @@ tr.total td.n{font:600 16px var(--display)}
   <p class="note">Comments follow the same rule. The app shows a comment the moment you send it and retries in the background with the same <code>clientId</code>; a unique index <code>(user, clientId)</code> turns repeats into no-ops. Replies are one level deep, comment likes are one row per person, and lists page by cursor so new comments never shift a page.</p>
 </section>
 
+<section aria-labelledby="lists-h">
+  <h2 id="lists-h">Lists that open instantly and page by cursor</h2>
+  <p class="sub">Every list you scroll (chats, messages, notifications, comments, community posts) works the same way, like Instagram: the phone shows its saved copy at once, refreshes quietly, and loads older items one page at a time with a cursor. Ordering here is eventually consistent: a list can be a few seconds behind, but it never jumps under your finger.</p>
+  <figure>
+  <div class="diagram">
+<svg viewBox="0 0 1640 400" role="img" aria-label="Instant lists: a screen opens and shows the copy saved on the phone at once (inbox lists, recent chats' messages, share targets), then refreshes the first page from paged API endpoints in the background. Scrolling near the end asks for the next page with a cursor. The API filters rows after the cursor's date and id and fetches one extra row to know if more exist; MongoDB answers each page with an index seek. A reel shared in a chat carries its video URL, so the phone downloads its first seconds while the card is on screen. Share-sheet search asks the server only when the saved list may be missing people, and the server joins all follows with users by name or username.">
+<defs>
+<marker id="l-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk mk-n" d="M0,1 L10,5 L0,9 z"/></marker>
+</defs>
+<rect class="lane " x="10" y="8" width="640" height="384" rx="14"/>
+<text class="colh" x="24" y="38">PHONE</text>
+<text class="cols" x="24" y="56">saved copies · prefetch · paging</text>
+<rect class="lane alt" x="662" y="8" width="460" height="384" rx="14"/>
+<text class="colh" x="676" y="38">API</text>
+<text class="cols" x="676" y="56">one cursor helper for every list</text>
+<rect class="lane " x="1134" y="8" width="496" height="384" rx="14"/>
+<text class="colh" x="1148" y="38">DATABASE</text>
+<text class="cols" x="1148" y="56">compound indexes</text>
+
+<g class="node "><rect x="24" y="92" width="176" height="76" rx="9"/>
+<text class="t" x="36" y="113">Screen opens</text>
+<text class="s" x="36" y="130">inbox · chat · post</text>
+<text class="s" x="36" y="145">share sheet · comments</text>
+</g>
+<g class="node "><rect x="232" y="80" width="380" height="116" rx="9"/>
+<text class="t" x="244" y="101">Saved copy on the phone</text>
+<text class="tag" x="602" y="99" text-anchor="end">L1</text>
+<text class="s" x="244" y="119">1 · show it at once, no spinner</text>
+<text class="s" x="244" y="134">inbox lists: first page each (userCache)</text>
+<text class="s" x="244" y="149">messages: 25 chats × 30 · last 7 days prefetched</text>
+<text class="s" x="244" y="164">share targets: sent-to chats moved up on send</text>
+<text class="s" x="244" y="179">2 · refresh quietly; keep older pages</text>
+</g>
+<g class="node "><rect x="24" y="236" width="176" height="76" rx="9"/>
+<text class="t" x="36" y="257">Scroll near the end</text>
+<text class="s" x="36" y="274">600 px before it</text>
+<text class="s" x="36" y="289">→ load next page</text>
+</g>
+<g class="node "><rect x="232" y="236" width="380" height="100" rx="9"/>
+<text class="t" x="244" y="257">Reel shared in a chat</text>
+<text class="tag" x="602" y="255" text-anchor="end">L1</text>
+<text class="s" x="244" y="275">card carries the video URL (mediaUrl)</text>
+<text class="s" x="244" y="290">on screen / finger down → first ~2 s downloads</text>
+<text class="s" x="244" y="305">tap → viewer adopts that player, plays at once</text>
+<text class="s" x="244" y="320">≤3 at a time · 2 min · Data Saver: on tap</text>
+</g>
+
+<g class="node "><rect x="690" y="80" width="416" height="116" rx="9"/>
+<text class="t" x="702" y="101">Paged list endpoints</text>
+<text class="tag" x="1096" y="99" text-anchor="end">SHARED/CURSOR.JS</text>
+<text class="s" x="702" y="119">GET …?cursor=&lt;date&gt;_&lt;id&gt;&amp;limit=30</text>
+<text class="s" x="702" y="134">filter: rows after the cursor's (date, _id)</text>
+<text class="s" x="702" y="149">fetch limit + 1 → more exists? no COUNT</text>
+<text class="s" x="702" y="164">→ { items, nextCursor } (null = the end)</text>
+<text class="s" x="702" y="179">old app builds: same answer as before</text>
+</g>
+<g class="node "><rect x="690" y="236" width="416" height="100" rx="9"/>
+<text class="t" x="702" y="257">Share-sheet search</text>
+<text class="s" x="702" y="275">only if the saved list may be missing people</text>
+<text class="s" x="702" y="290">each query asked once; "ra" complete → "rav" free</text>
+<text class="s" x="702" y="305">DB join over ALL follows: name or username</text>
+<text class="s" x="702" y="320">found people pooled, filtered on the phone</text>
+</g>
+
+<g class="node db ">
+<path d="M1150,88 A232.0,7 0 0 1 1614,88 V336 A232.0,7 0 0 1 1150,336 Z"/>
+<path class="cap" d="M1150,88 A232.0,7 0 0 0 1614,88"/>
+<text class="t" x="1162" y="112">MongoDB · one index per list</text>
+<text class="tag" x="1604" y="110" text-anchor="end">INDEXES</text>
+<text class="s" x="1162" y="132">messages {conversation, createdAt}</text>
+<text class="s" x="1162" y="147">conversations {participants, updatedAt}</text>
+<text class="s" x="1162" y="162">notifications {user, lastActivityAt}</text>
+<text class="s" x="1162" y="177">posts {community, createdAt}</text>
+<text class="s" x="1162" y="192">post comments {post, createdAt}</text>
+<text class="s" x="1162" y="207">reel comments: same pattern</text>
+<text class="s" x="1162" y="252">follows {follower | following}</text>
+<text class="s" x="1162" y="267">  → $lookup users, match name/username</text>
+<text class="s" x="1162" y="305">a page = index seek + limit + 1,</text>
+<text class="s" x="1162" y="320">so page 500 costs the same as page 1</text>
+</g>
+
+<path class="halo" d="M200,130 L232,130"/>
+<path class="ln ln-n" d="M200,130 L232,130" marker-end="url(#l-m)"/>
+<path class="halo" d="M612,118 L690,118"/>
+<path class="ln ln-n" d="M612,118 L690,118" marker-end="url(#l-m)"/>
+<text class="lbl" x="651" y="110" text-anchor="middle">page 1</text>
+<path class="halo" d="M690,160 L612,160"/>
+<path class="ln ln-n" d="M690,160 L612,160" marker-end="url(#l-m)"/>
+<text class="lbl" x="651" y="152" text-anchor="middle">nextCursor</text>
+<path class="halo" d="M200,274 L216,274 L216,216 L740,216 L740,196"/>
+<path class="ln ln-n" d="M200,274 L216,274 L216,216 L740,216 L740,196" marker-end="url(#l-m)"/>
+<text class="lbl" x="420" y="210" text-anchor="middle">next page · ?cursor=</text>
+<path class="halo" d="M1106,138 L1150,138"/>
+<path class="ln ln-n" d="M1106,138 L1150,138" marker-end="url(#l-m)"/>
+<path class="halo" d="M1106,286 L1150,286"/>
+<path class="ln ln-n" d="M1106,286 L1150,286" marker-end="url(#l-m)"/>
+</svg>
+  </div>
+  <figcaption>The saved copy answers first and the server corrects it a moment later, so lists open instantly even on a slow network. A cursor is the date and id of the last row the phone has ("continue after this one"). Unlike page numbers, new rows arriving never repeat or skip a page, and the database jumps straight to the spot through the index instead of counting past earlier rows.</figcaption>
+  </figure>
+  <div class="tbl" style="margin-top:16px">
+    <table>
+      <thead><tr><th>List</th><th>Endpoint</th><th>Sorted (cursor column)</th><th class="n">Page</th><th>Kept on the phone</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Reel feed</strong></td><td><code>GET /feed?cursor=</code></td><td>feed order (Redis index)</td><td class="n">10</td><td>256 MB video cache · warm-up of page 1</td></tr>
+        <tr><td><strong>Reel comments · replies</strong></td><td><code>GET /reels/:id/comments?before=</code> · <code>/replies?after=</code></td><td>createdAt, newest first · replies oldest first</td><td class="n">30 · 20</td><td>no</td></tr>
+        <tr><td><strong>Chat messages</strong></td><td><code>GET /chat/conversations/:id/messages?before=</code></td><td>createdAt, newest first</td><td class="n">30</td><td>latest 30 of 25 chats; last week's chats prefetched</td></tr>
+        <tr><td><strong>Inbox · chats</strong></td><td><code>GET /chat/conversations?cursor=&amp;limit=</code></td><td>updatedAt (last activity)</td><td class="n">30</td><td>first page</td></tr>
+        <tr><td><strong>Inbox · notifications</strong></td><td><code>GET /notifications?paged=1&amp;cursor=</code></td><td>lastActivityAt</td><td class="n">30</td><td>first page</td></tr>
+        <tr><td><strong>Community posts</strong></td><td><code>GET /communities/:slug/posts?paged=1&amp;cursor=</code></td><td>createdAt, newest first</td><td class="n">20</td><td>joined communities + counts</td></tr>
+        <tr><td><strong>Post comments</strong></td><td><code>GET /communities/posts/:id/comments?after=</code></td><td>createdAt, oldest first</td><td class="n">30</td><td>no</td></tr>
+        <tr><td><strong>Share targets</strong></td><td><code>GET /chat/share-targets?q=</code></td><td>recent chats, then follows</td><td class="n">60</td><td>whole list; reordered on send</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callouts">
+    <div class="callout a"><h4>Rows that move up</h4><p>A chat with a new message, or a grouped notification with a new like, jumps to the top. While you scroll it isn't shown twice; the next refresh shows it on top. The share sheet works the same way: the order fixes itself on the next open, never while it's on screen.</p></div>
+    <div class="callout b"><h4>Old app builds keep working</h4><p>The paged answers are only sent when the app asks (<code>paged=1</code> or <code>limit</code>). Without them each endpoint answers as before, and a bare date is still accepted as a cursor.</p></div>
+    <div class="callout c"><h4>Signing out clears it</h4><p>Saved copies belong to one account: another account never reads them, and sign-out deletes them from the phone. One-off repair for old notifications without <code>lastActivityAt</code>: <code>scripts/backfill-notification-activity.js</code>.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="store-h">
   <h2 id="store-h">Which store holds what</h2>
   <p class="sub">Start with three: Postgres, Redis and R2. Add the others only when the trigger in the last column happens.</p>
@@ -784,7 +907,7 @@ tr.total td.n{font:600 16px var(--display)}
         <tr><td><strong>Redis</strong><span class="svc">counters</span></td><td><code>reel:cnt:v1:{id}</code></td><td>Likes, comments, views (<code>HINCRBY</code>). A worker writes them to the DB every 60 s; likes and comments are recounted from their rows, so drift heals.</td><td>tiny</td><td>7 days after the last change</td></tr>
         <tr><td><strong>R2</strong><span class="svc">raw (private)</span></td><td><code>reels/{user}/{random}.mp4</code></td><td>The phone's original upload, straight from the app (presigned PUT).</td><td>50–300 MB</td><td>30 days (<code>scripts/r2-lifecycle.js</code>), so a better encoder can be re-run</td></tr>
         <tr><td><strong>R2</strong><span class="svc">media (public)</span></td><td><code>reels/{id}/{encode}/1080p.mp4</code>, <code>thumb.jpg</code></td><td>The one file the app plays (1080p, H.264, ≤30 fps, capped CRF) and its first frame as the cover.</td><td>~30 MB / min</td><td>Forever. A re-encode writes a new folder, then deletes the old one</td></tr>
-        <tr><td><strong>Phone</strong><span class="svc">expo-video cache</span></td><td>by URL</td><td>Every byte the player downloaded, including the preloaded starts of the next 5 reels.</td><td>≤256 MB</td><td>Oldest watched dropped first</td></tr>
+        <tr><td><strong>Phone</strong><span class="svc">expo-video cache</span></td><td>by URL</td><td>Every byte the player downloaded, including the preloaded starts of the next 5 reels and of reels shared in chat (up to 3 at a time).</td><td>≤256 MB</td><td>Oldest watched dropped first</td></tr>
       </tbody>
     </table>
   </div>
@@ -795,7 +918,7 @@ tr.total td.n{font:600 16px var(--display)}
   <h2 id="cache-h">Where caching happens</h2>
   <p class="sub">Four layers. Each request should stop at the first one that has the answer.</p>
   <div class="layers">
-    <div class="layer"><div class="k">L1 · DEVICE</div><h4>App cache</h4><p>React Query caches API responses. The player preloads the first ~2 s of the next 5 reels and keeps the reel you left; every downloaded byte goes into a 256 MB on-device video cache, so rewatching is free.</p><div class="hit">256 MB, oldest dropped first · cost $0</div></div>
+    <div class="layer"><div class="k">L1 · DEVICE</div><h4>App cache</h4><p>Saved copies of the inbox lists and recent chats' messages show at once, then refresh quietly (see <a href="#lists-h">Lists</a>). The player preloads the first ~2 s of the next 5 reels, and of reels shared in chat while they're on screen; every downloaded byte goes into a 256 MB on-device video cache, so rewatching is free.</p><div class="hit">256 MB video, oldest dropped first · cost $0</div></div>
     <div class="layer"><div class="k">L2 · EDGE</div><h4>Cloudflare CDN</h4><p>Reel MP4s, thumbnails, images. Every encode has its own URL, so <code>Cache-Control: immutable</code> is safe. Needs a custom domain on R2 (<code>r2.dev</code> is never cached). Public explore/trip pages cached for 60 s.</p><div class="hit">target hit ratio ≥ 95%</div></div>
     <div class="layer"><div class="k">L3 · APP</div><h4>Redis</h4><p>Cache-aside for feeds, reel cards, trip details and counters. Delete the key when the data is written; add TTL jitter so many keys don't expire at once.</p><div class="hit">target hit ratio ≥ 90%</div></div>
     <div class="layer"><div class="k">L4 · DATABASE</div><h4>Replicas + buffer pool</h4><p>Read replicas take feed rebuilds and explore queries. Size the instance so the working set fits in RAM.</p><div class="hit">primary: writes + money only</div></div>
@@ -850,6 +973,7 @@ tr.total td.n{font:600 16px var(--display)}
       <dt>Rate limiting (token bucket)</dt><dd>At the edge per IP, and in Redis per user/route. Stricter on OTP and booking.</dd>
       <dt>Load balancing + horizontal autoscaling</dt><dd>ALB across 2 AZs. ECS scales on CPU and request count.</dd>
       <dt>Stateless services</dt><dd>Sessions are JWTs plus a Redis refresh-token store, so any task can serve any request.</dd>
+      <dt>Stale-while-revalidate on the phone</dt><dd>Inbox lists, recent chats and the share list show their saved copy first and refresh in the background. Reels shared in chat preload while their card is on screen.</dd>
       <dt>Batching windows + push thresholds</dt><dd>Likes and follows open a 10 s window per group (<code>SET NX</code>). One delayed job writes one grouped notification and pushes only at 1 · 10 · 25 · 50, then doubling.</dd>
     </dl></div>
     <div class="cgroup"><h4>Data</h4><dl>
@@ -858,6 +982,7 @@ tr.total td.n{font:600 16px var(--display)}
       <dt>CQRS</dt><dd>Search and analytics are read copies built from events, apart from the main database.</dd>
       <dt>Partitioning → sharding</dt><dd>Partition bookings and events by month first. Shard by user_id only after 1M+ MAU.</dd>
       <dt>Hybrid feed fan-out</dt><dd>Fan-out on write for most creators, fan-out on read for very large ones.</dd>
+      <dt>Cursor (keyset) pagination</dt><dd>Every list pages by "after this (date, id)" through a compound index, with one extra row instead of a count. No skipped or repeated rows, and deep pages stay fast.</dd>
     </dl></div>
     <div class="cgroup"><h4>Reliability &amp; money</h4><dl>
       <dt>Idempotency keys</dt><dd>On booking creation and webhook handling, so retries never charge twice.</dd>
@@ -866,6 +991,7 @@ tr.total td.n{font:600 16px var(--display)}
       <dt>Retries, backoff, DLQ, circuit breaker</dt><dd>Around Razorpay, SMS and FCM calls, so a slow provider can't take the API down.</dd>
       <dt>Fail open (availability over consistency)</dt><dd>If Redis or the queue is down, a like still succeeds and only its notification is skipped. Without Redis, like counts are read from and added to the database directly. Money paths do the opposite and fail closed.</dd>
       <dt>Optimistic UI + idempotent retries</dt><dd>The heart and count change instantly. Fast taps merge into one request carrying the latest choice; blips are retried (PUT/DELETE are idempotent), and a like is undone only if the server refuses it. The 60 s flush recounts from the like rows, so any drift heals.</dd>
+      <dt>Eventual consistency for ordering</dt><dd>List order may lag a few seconds (a chat that just moved up, a share sheet after sending) but never reshuffles on screen; the next refresh or open fixes it.</dd>
       <dt>Multi-AZ + point-in-time recovery</dt><dd>RDS failover in under 2 min. 7–35 days of PITR backups.</dd>
     </dl></div>
     <div class="cgroup"><h4>Media</h4><dl>

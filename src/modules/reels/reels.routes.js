@@ -10,6 +10,10 @@ const rateLimit = require('../../shared/middleware/rateLimit');
 const { asyncHandler } = require('../../shared/http');
 const limitEngage = rateLimit({ name: 'reel-like', max: 120 });
 const limitComment = rateLimit({ name: 'reel-comment', max: 10 });
+// Each share can reach up to 15 chats, so keep the number of share calls low.
+const limitShare = rateLimit({ name: 'reel-share', max: 20 });
+const shareService = require('../chat/share.service');
+const { linksFor } = require('./reelLinkPage');
 const { auth, optionalAuth } = require('../../shared/middleware/auth');
 
 // GET /api/reels/mine — the signed-in user's own tapes (incl. still processing)
@@ -82,7 +86,7 @@ router.post('/', auth, async (req, res, next) => {
   if (env.isProd) return res.status(410).json({ message: 'Use /api/media/reels to post a tape' });
   try {
     // agencyId / isAffiliate from the client are ignored: tagging comes only from a verified booking.
-    const { caption, tags, location, bookingId, imageType, musicTitle, mediaUrl } = req.body || {};
+    const { caption, tags, location, bookingId, imageType, musicTitle, mediaUrl, muted } = req.body || {};
 
     const postingUser = req.user; // posting requires sign-in
     const affiliation = await resolveAffiliation(postingUser, bookingId);
@@ -96,6 +100,7 @@ router.post('/', auth, async (req, res, next) => {
       imageType: imageType || 'mountain',
       mediaUrl: mediaUrl || '',
       musicTitle: musicTitle || '',
+      muted: muted === true,
       creatorHandle: `@${postingUser.name.toLowerCase().replace(/\s+/g, '_')}`,
       creatorTier: postingUser.explorerTier || 'bronze',
       likes: 0,
@@ -132,6 +137,27 @@ router.delete(
   limitEngage,
   asyncHandler(async (req, res) => {
     res.json(await engagement.unlike(req.user, req.params.id));
+  })
+);
+
+// GET /api/reels/:id/link → { webUrl, appUrl } (the sheet's "Copy link", Gmail…)
+router.get(
+  '/:id/link',
+  asyncHandler(async (req, res) => {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(404).json({ message: 'Tape not found' });
+    return res.json(linksFor(req.params.id, req));
+  })
+);
+
+// POST /api/reels/:id/share { userIds?, conversationIds?, text?, clientId? }
+// Sends the tape into chats (the "send to" sheet). See chat/share.service.js.
+// → 200 { sent: [{ conversationId, message }], failed: [{ ..., reason }], shares }
+router.post(
+  '/:id/share',
+  auth,
+  limitShare,
+  asyncHandler(async (req, res) => {
+    res.json(await shareService.shareReel(req.user._id, req.params.id, req.body || {}));
   })
 );
 
