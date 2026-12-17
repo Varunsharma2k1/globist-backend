@@ -174,3 +174,33 @@ test('My Trips list: own bookings only, paged, with ticket fields', async () => 
   assert.equal((await call('GET', '/bookings?limit=2&before=nope', null, me.token)).status, 400);
   assert.equal((await call('GET', '/bookings?limit=2')).status, 401);
 });
+
+test('room sharing: charged the picked option’s rate; trips without options charge the listed price', async () => {
+  const me = await newUser();
+  const shared = new Trip({
+    title: 'Manali Stay',
+    agency: agency._id,
+    pricePerPerson: 25000,
+    duration: 4,
+    gstPercent: 5,
+    occupancyPricing: [
+      { occupancy: 'quad', pricePerPerson: 25000 },
+      { occupancy: 'single', pricePerPerson: 35000 },
+    ],
+  });
+  await shared.save({ validateBeforeSave: false });
+  const go = (extra) =>
+    call('POST', '/bookings', { tripId: String(shared._id), checkIn: '2027-02-10', adults: 1, ...extra }, me.token);
+
+  const single = await go({ occupancy: 'single' });
+  assert.equal(single.status, 201);
+  assert.equal(single.data.occupancy, 'single');
+  assert.equal(single.data.totalAmount, 36750); // 35,000 + 5% GST
+  assert.equal((await go({})).status, 400, 'must pick an offered option');
+  assert.equal((await go({ occupancy: 'double' })).status, 400, 'not offered');
+
+  // No room options set by the agency: the listed price, whatever the app sends.
+  const flat = await book(me.token, { adults: 1, occupancy: 'single' });
+  assert.equal(flat.status, 201);
+  assert.equal(flat.data.totalAmount, 10000);
+});

@@ -10,6 +10,7 @@ const Reel = require('../../reels/reel.model');
 const { slugify, STATE_BY_KEY } = require('../regionKeys');
 const logger = require('../../../infra/logger');
 const PHOTOS = require('./spotPhotos');
+const HIGHLIGHTS = require('./highlights');
 
 const SOURCES = [
   require('./himachal'),
@@ -55,7 +56,7 @@ async function ensureHubContent() {
     const seasons = SOURCES.flatMap((s) => s.seasons);
     const spots = SOURCES.flatMap((s) => s.spots).map((s) => {
       const [imageUrl = '', imageCredit = ''] = PHOTOS[s.key] || [];
-      return { ...s, source: 'curated', imageUrl, imageCredit };
+      return { ...s, source: 'curated', imageUrl, imageCredit, highlights: HIGHLIGHTS[s.key] || [] };
     });
     // Seasonal guide rows: shown when a section has no live news (hub.service).
     const items = SOURCES.flatMap((s) => s.items).map((i) => ({ ...i, source: 'curated', active: true }));

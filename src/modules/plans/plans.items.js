@@ -9,6 +9,7 @@ const { isPublicTrip } = require('../trips/trips.service');
 const { Plan, PlanItem, LIMITS } = require('./plan.models');
 const access = require('./plans.access');
 const events = require('./plans.events');
+const polls = require('./plans.polls');
 
 async function itemIn(plan, itemId) {
   if (!access.isId(itemId)) throw new HttpError(404, 'Not on the shortlist');
@@ -80,6 +81,7 @@ async function decide(planId, userId, itemId) {
   await plan.save();
   events.updated(plan._id, 'decided');
   events.notifyMembers(plan, userId, 'plan_decided', trip.name);
+  await polls.closeOpen(plan._id); // the open vote no longer decides anything
   return { ok: true, decided: plan.decided };
 }
 

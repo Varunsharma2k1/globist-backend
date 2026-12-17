@@ -6,11 +6,13 @@
  */
 const chat = require('../chat/chat.service');
 const notifications = require('../notifications/notifications.service');
+const activity = require('./plans.activity');
 
 const room = (planId) => `plan:${planId}`;
 
 function updated(planId, reason, extra = {}) {
   chat.emitToRoom(room(planId), 'plan:updated', { planId: String(planId), reason, ...extra });
+  activity.touchSafe(planId, reason); // My plans inbox: reorder, clear caches, nudge members
 }
 
 /** In-app notification + push to every member except the actor. */
@@ -24,6 +26,7 @@ function notifyMembers(plan, actorId, type, text) {
 /** A removed member's sockets leave the room at once. */
 function removed(plan, userId, byOwner) {
   chat.leaveRoom(userId, room(plan._id));
+  activity.touchSafe(plan._id, 'removed', { memberIds: [userId], bump: false }); // drops off their list
   if (byOwner) notifications.record({ user: userId, type: 'plan_removed', plan: plan._id, text: plan.title });
 }
 

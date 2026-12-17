@@ -73,8 +73,32 @@ const voteSchema = new mongoose.Schema(
 voteSchema.index({ question: 1, day: 1, user: 1 }, { unique: true });
 voteSchema.index({ question: 1, day: 1, option: 1 });
 
+// Question-of-the-day discussion: what travellers say about today's question.
+// Per question AND day (an evergreen question gets a fresh thread each time).
+// `pick` is the author's vote that day when they posted (null if none).
+const commentSchema = new mongoose.Schema(
+  {
+    question: { type: mongoose.Schema.Types.ObjectId, ref: 'DailyQuestion', required: true },
+    day: { type: String, required: true },
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    text: { type: String, required: true, trim: true, maxlength: 500 },
+    pick: { type: String, default: null },
+    // People @mentioned in `text` (each notified once). label = the @handle shown.
+    mentions: [{ _id: false, user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, label: String }],
+    clientId: { type: String, default: null }, // retry-safe posting
+  },
+  { timestamps: true }
+);
+commentSchema.index({ question: 1, day: 1, _id: -1 }); // newest-first pages
+commentSchema.index({ question: 1, day: 1, pick: 1, _id: -1 }); // "Manali fans" filter
+commentSchema.index(
+  { user: 1, clientId: 1 },
+  { unique: true, partialFilterExpression: { clientId: { $type: 'string' } } }
+);
+
 module.exports = {
   Fact: mongoose.models.DailyFact || mongoose.model('DailyFact', factSchema),
   Question: mongoose.models.DailyQuestion || mongoose.model('DailyQuestion', questionSchema),
   QuestionVote: mongoose.models.DailyQuestionVote || mongoose.model('DailyQuestionVote', voteSchema),
+  QuestionComment: mongoose.models.DailyQuestionComment || mongoose.model('DailyQuestionComment', commentSchema),
 };

@@ -11,6 +11,8 @@ const { asyncHandler } = require('../../shared/http');
 const plans = require('./plans.service');
 const items = require('./plans.items');
 const invites = require('./plans.invites');
+const polls = require('./plans.polls');
+const inbox = require('./plans.inbox');
 
 const router = express.Router();
 const h = (fn) => asyncHandler(async (req, res) => res.json(await fn(req, res)));
@@ -18,6 +20,8 @@ const limits = {
   create: rateLimit({ name: 'plan-create', max: 20 }), // the 10-open-plans cap is the real limit
   write: rateLimit({ name: 'plan-write', max: 60 }),
   vote: rateLimit({ name: 'plan-vote', max: 120 }),
+  pollVote: rateLimit({ name: 'plan-poll-vote', max: 30, windowSec: 600 }),
+  inbox: rateLimit({ name: 'plan-inbox', max: 120 }),
   invite: rateLimit({ name: 'plan-invite', max: 10, windowSec: 3600 }),
   join: rateLimit({ name: 'plan-join', max: 20, windowSec: 600 }),
   preview: rateLimit({ name: 'plan-preview', max: 30, windowSec: 600 }),
@@ -43,6 +47,12 @@ router.use(auth);
 router.get(
   '/',
   h((req) => plans.list(req.user._id))
+);
+// My plans inbox (before /:id so "mine" isn't read as a plan id).
+router.get(
+  '/mine',
+  limits.inbox,
+  h((req) => inbox.mine(req.user._id, req.query))
 );
 router.post(
   '/',
@@ -108,6 +118,17 @@ router.delete(
   '/:id/decide',
   limits.write,
   h((req) => items.undecide(req.params.id, req.user._id))
+);
+
+router.post(
+  '/:id/polls',
+  limits.write,
+  h((req) => polls.start(req.params.id, req.user._id, req.body))
+);
+router.post(
+  '/:id/polls/:pollId/vote',
+  limits.pollVote,
+  h((req) => polls.vote(req.params.id, req.params.pollId, req.user._id, req.body?.optionId))
 );
 
 router.post(

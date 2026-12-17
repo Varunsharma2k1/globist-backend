@@ -46,10 +46,13 @@ const planSchema = new Schema(
     status: { type: String, enum: ['planning', 'decided', 'archived'], default: 'planning' },
     decided: { item: ref('PlanItem', false), trip: ref('Trip', false), at: Date },
     conversation: ref('Conversation', false),
+    // Last message, vote, member or stage change: the My plans inbox order.
+    lastActivityAt: { type: Date, default: Date.now },
   },
   { timestamps: true }
 );
 planSchema.index({ 'members.user': 1, status: 1, updatedAt: -1 });
+planSchema.index({ 'members.user': 1, status: 1, lastActivityAt: -1, _id: -1 });
 planSchema.index({ owner: 1, status: 1 });
 
 const itemSchema = new Schema(
@@ -80,8 +83,39 @@ const inviteSchema = new Schema(
 inviteSchema.index({ plan: 1, createdAt: -1 });
 inviteSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 24 * 3600 }); // tidy up a day after expiry
 
+/**
+ * A timed vote between 2-4 shortlisted trips. One open poll per plan (partial
+ * unique index). `votes` holds one entry per member (<= LIMITS.members), so a
+ * re-vote is a single atomic replace. When it closes, the winner becomes the
+ * plan's decided trip.
+ */
+const pollSchema = new Schema(
+  {
+    plan: ref('Plan'),
+    createdBy: ref('User'),
+    question: { type: String, required: true, trim: true, maxlength: 80 },
+    options: [
+      {
+        item: ref('PlanItem'),
+        trip: ref('Trip'),
+        label: { type: String, required: true, maxlength: 80 },
+      },
+    ],
+    votes: [{ _id: false, user: ref('User'), option: { type: Schema.Types.ObjectId, required: true } }],
+    endsAt: { type: Date, required: true },
+    status: { type: String, enum: ['open', 'closed'], default: 'open' },
+    winner: { type: Schema.Types.ObjectId }, // option id
+    closedAt: Date,
+  },
+  { timestamps: true }
+);
+pollSchema.index({ plan: 1, status: 1 });
+pollSchema.index({ plan: 1 }, { unique: true, partialFilterExpression: { status: 'open' }, name: 'one_open_poll' });
+pollSchema.index({ status: 1, endsAt: 1 });
+
 module.exports = {
   LIMITS,
+  PlanPoll: mongoose.model('PlanPoll', pollSchema),
   Plan: mongoose.model('Plan', planSchema),
   PlanItem: mongoose.model('PlanItem', itemSchema),
   PlanInvite: mongoose.model('PlanInvite', inviteSchema),

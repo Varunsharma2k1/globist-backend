@@ -113,6 +113,7 @@ async function computeSpot(idOrKey, spotKey, now = new Date()) {
       imageUrl: spot.imageUrl,
       imageCredit: spot.imageCredit || '',
       places: spot.places,
+      highlights: (spot.highlights || []).map(({ name, note }) => ({ name, note })),
     },
     happening,
     dontMiss,

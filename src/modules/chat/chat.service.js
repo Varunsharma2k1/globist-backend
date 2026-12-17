@@ -304,6 +304,12 @@ async function sendMessage(conversationId, senderId, { text, clientId, reelId } 
       conversation: serializeConversation(updated, p._id),
     });
   }
+  if (updated.kind === 'group' && updated.plan) {
+    // My plans inbox: move the plan up, clear members' cached lists, nudge open apps.
+    require('../plans/plans.activity').touchSafe(updated.plan, 'message', {
+      memberIds: updated.participants.map((p) => p._id),
+    });
+  }
   const sender = updated.participants.find((p) => String(p._id) === String(senderId));
   for (const p of updated.participants) {
     if (String(p._id) === String(senderId)) continue;
@@ -328,6 +334,10 @@ async function markRead(conversationId, userId) {
   await Conversation.updateOne({ _id: conv._id }, { $set: { [`unread.${userId}`]: 0, [`lastReadAt.${userId}`]: at } });
   for (const p of conv.participants) {
     emitToUser(p._id, 'conversation:read', { conversationId: String(conv._id), userId: String(userId), at });
+  }
+  if (conv.kind === 'group' && conv.plan) {
+    // Only my unread changed: refresh my inbox, don't reorder anyone's.
+    require('../plans/plans.activity').touchSafe(conv.plan, 'read', { memberIds: [userId], bump: false });
   }
   return { at };
 }

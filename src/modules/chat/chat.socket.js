@@ -23,6 +23,8 @@ const { newBullConnection, enabled: redisEnabled } = require('../../infra/redis'
 
 const presence = require('../../shared/presence');
 
+const TYPING_EVERY_MS = 3000;
+
 function attachSocket(httpServer, { origins }) {
   const io = new Server(httpServer, {
     path: '/socket.io',
@@ -51,6 +53,7 @@ function attachSocket(httpServer, { origins }) {
 
   io.on('connection', (socket) => {
     const userId = socket.data.userId;
+    const typingAt = new Map(); // conversationId -> last "typing" fan-out (throttle)
     socket.join(`user:${userId}`);
     socket.join(`session:${socket.data.sid}`); // kicked when that session is revoked
     if (presence.connected(userId)) socket.broadcast.emit('presence', { userId, online: true });
@@ -81,10 +84,19 @@ function attachSocket(httpServer, { origins }) {
     socket.on(
       'typing',
       handler(async ({ conversationId, isTyping }) => {
+        // "Started typing" at most every 3 s per thread (apps expire it after 5 s); "stopped" always goes.
+        const key = String(conversationId || '');
+        const now = Date.now();
+        if (isTyping && now - (typingAt.get(key) || 0) < TYPING_EVERY_MS) return {};
+        if (isTyping) typingAt.set(key, now);
+        else typingAt.delete(key);
+        if (typingAt.size > 50) typingAt.clear(); // a socket never needs more than a few
         const conv = await chat.getConversationFor(conversationId, userId);
+        const me = conv.participants.find((p) => String(p._id) === userId);
+        const name = (me?.name || '').split(' ')[0];
         for (const p of conv.participants) {
           if (String(p._id) !== userId) {
-            chat.emitToUser(p._id, 'typing', { conversationId, userId, isTyping: !!isTyping });
+            chat.emitToUser(p._id, 'typing', { conversationId, userId, name, isTyping: !!isTyping });
           }
         }
         return {};

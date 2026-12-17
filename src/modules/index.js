@@ -41,4 +41,5 @@ module.exports = [
   ['/j', require('./plans/joinPage')], // invite link web fallback (not under /api)
   ['/p', require('./booking/passJoinPage')], // pass link web fallback
   ['/t', require('./reels/reelLinkPage').router], // tape link web fallback ("Copy link")
+  ['/f', require('./daily/factPage')], // shared "Did you know?" link (web fallback)
 ];
