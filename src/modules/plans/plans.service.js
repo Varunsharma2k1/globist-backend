@@ -6,9 +6,10 @@ const { HttpError } = require('../../shared/http');
 const Trip = require('../trips/trip.model');
 const { isPublicTrip } = require('../trips/trips.service');
 const chat = require('../chat/chat.service');
-const { Plan, PlanItem, PlanInvite, LIMITS } = require('./plan.models');
+const { Plan, PlanItem, PlanInvite, PlanPoll, LIMITS } = require('./plan.models');
 const access = require('./plans.access');
 const events = require('./plans.events');
+const polls = require('./plans.polls');
 
 const USER = 'name avatar';
 const TRIP = 'name pricePerPerson occupancyPricing duration photos imageType departures nextSlot agency region status';
@@ -16,13 +17,14 @@ const TRIP = 'name pricePerPerson occupancyPricing duration photos imageType dep
 /** One plan as a member sees it. */
 async function shape(plan, viewerId) {
   const p = plan.toObject ? plan.toObject() : plan;
-  const [members, items] = await Promise.all([
+  const [members, items, poll] = await Promise.all([
     Plan.populate(p, { path: 'members.user', select: USER }).then((x) => x.members),
     PlanItem.find({ plan: p._id })
       .sort({ voteCount: -1, createdAt: 1 })
       .populate({ path: 'trip', select: TRIP, populate: { path: 'agency', select: 'name rating isVerified' } })
       .populate('addedBy', USER)
       .lean(),
+    polls.forPlan(p._id, viewerId),
   ]);
   return {
     _id: p._id,
@@ -40,6 +42,7 @@ async function shape(plan, viewerId) {
     items: items
       .filter((i) => i.trip && isPublicTrip(i.trip))
       .map(({ voters, ...i }) => ({ ...i, myVote: voters.some((v) => access.same(v, viewerId)) })),
+    poll,
     updatedAt: p.updatedAt,
   };
 }
@@ -121,6 +124,7 @@ async function dropMember(plan, memberId) {
   await Promise.all([
     chat.setGroupMembers(plan._id, { remove: memberId }),
     PlanItem.updateMany({ plan: plan._id, voters: memberId }, { $pull: { voters: memberId }, $inc: { voteCount: -1 } }),
+    PlanPoll.updateMany({ plan: plan._id, status: 'open' }, { $pull: { votes: { user: memberId } } }),
   ]);
 }
 

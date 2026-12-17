@@ -13,5 +13,7 @@ likeSchema.index({ user: 1, createdAt: -1 });
 // Per-tape: count a tape's likes (counter flush) and its recent likes
 // (the "taking off" notification). Without it both scan every like.
 likeSchema.index({ reel: 1, createdAt: -1 });
+// Tape of the day: "likes given today" across all tapes.
+likeSchema.index({ createdAt: -1 });
 
 module.exports = mongoose.model('Like', likeSchema);

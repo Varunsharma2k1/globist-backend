@@ -59,10 +59,12 @@ const PUSH_TEXT = {
   plan_joined: (name, text) => `${name} joined your plan “${text}”`,
   plan_item_added: (name, text) => `${name} shortlisted ${text}`,
   plan_decided: (name, text) => `It's decided: ${text} 🎒 Tap to book your seat`,
+  plan_poll: (name, text) => `${name} started a vote: ${text} 🗳️`,
   plan_removed: (_name, text) => `You were removed from the plan “${text}”`,
   traveller_cancelled: (name, text) => `${name} cancelled their ${text} booking. Their seats are free again.`,
   rating_reply: (name, text) => `${name} replied to your review: “${text}”`,
   pass_joined: (name, text) => `${name} joined your ${text} pass 🎒`,
+  qotd_mention: (name, text) => `${name} mentioned you: “${text}”`,
 };
 
 const placeOf = (location) =>
@@ -77,9 +79,9 @@ const placeOf = (location) =>
  * Likes and follows DON'T come here: they're high-volume, so they're
  * batched into one grouped row each ("Riya and 24 others…") by grouped.js.
  */
-async function record({ user, actor, type, reel, booking, plan, text = '' }) {
+async function record({ user, actor, type, reel, booking, plan, question, text = '' }) {
   if (!user || (actor && String(actor) === String(user))) return;
-  await Notification.create({ user, actor, type, reel, booking, plan, text: String(text).slice(0, 200) });
+  await Notification.create({ user, actor, type, reel, booking, plan, question, text: String(text).slice(0, 200) });
   const who = actor ? (await User.findById(actor).select('name').lean())?.name || 'Someone' : 'TripTape';
   const where = reel ? placeOf((await Reel.findById(reel).select('location').lean())?.location) : '';
   notify(user, {
@@ -90,6 +92,7 @@ async function record({ user, actor, type, reel, booking, plan, text = '' }) {
       reel: reel ? String(reel) : '',
       booking: booking ? String(booking) : '',
       plan: plan ? String(plan) : '',
+      question: question ? String(question) : '',
     },
   }).catch(() => {});
 }

@@ -54,6 +54,12 @@ async function todaysFacts(day = contentDay()) {
   return { day, facts: [...own, ...fill].map(factOut) };
 }
 
+/** One live fact by its key (for shared links), or null. */
+async function factByKey(key) {
+  const f = await Fact.findOne({ key: String(key), active: true }).lean();
+  return f ? factOut(f) : null;
+}
+
 // ── Question of the day ────────────────────────────────────────
 
 async function questionFor(day) {
@@ -135,6 +141,7 @@ async function vote(user, questionId, optionId) {
 }
 
 module.exports = {
+  factByKey,
   FACTS_PER_DAY,
   todaysFacts,
   todaysQuestion,
