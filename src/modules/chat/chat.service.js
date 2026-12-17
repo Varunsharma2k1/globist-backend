@@ -27,6 +27,7 @@ const emitToUser = (userId, event, payload) => {
   if (io) io.to(`user:${userId}`).emit(event, payload);
 };
 
+const { parseCursor, olderThan, pageSize, page } = require('../../shared/cursor');
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 const isId = (v) => mongoose.isValidObjectId(v);
 
@@ -50,6 +51,9 @@ function reelCard(reel) {
     caption: reel.caption || '',
     location: reel.location || '',
     thumbnailUrl: reel.thumbnailUrl || '',
+    // The video itself, so the app can start downloading it while the card
+    // is on screen (before the tap), like Instagram. Same URL the feed sends.
+    mediaUrl: reel.mediaUrl,
     imageType: reel.imageType || '',
     creator: reel.user ? { _id: reel.user._id, name: reel.user.name, avatar: reel.user.avatar || '' } : null,
   };
@@ -130,13 +134,29 @@ async function getConversationFor(conversationId, userId) {
   return conv;
 }
 
+/**
+ * Your chats, most recent activity first (a new message bumps `updatedAt`).
+ * Called with no options (share sheet, old app builds): the first 100, as
+ * a plain array. The inbox pages through them instead:
+ * listConversationsPage(me, { cursor, limit }) → { conversations, nextCursor }.
+ */
 async function listConversations(userId) {
-  const convs = await Conversation.find({ participants: userId })
-    .sort({ updatedAt: -1 })
-    .limit(100)
+  return (await listConversationsPage(userId, { limit: 100 })).conversations;
+}
+
+/**
+ * One page of the inbox. Next page: pass the returned `nextCursor`.
+ * (A chat that gets a new message while you scroll jumps to the top: it
+ * won't show up twice, you'll see it there on the next refresh.)
+ */
+async function listConversationsPage(userId, { cursor, limit } = {}) {
+  const size = pageSize(limit, 30, 100);
+  const query = Conversation.find({ participants: userId, ...olderThan(parseCursor(cursor), 'updatedAt') })
+    .sort({ updatedAt: -1, _id: -1 }) // uses the { participants, updatedAt } index
     .populate('participants', USER_FIELDS)
     .populate('agency', 'name isVerified');
-  return convs.map((c) => serializeConversation(c, userId));
+  const { rows, nextCursor } = await page(query, size, 'updatedAt');
+  return { conversations: rows.map((c) => serializeConversation(c, userId)), nextCursor };
 }
 
 /**
@@ -184,18 +204,21 @@ async function findOrCreateConversation(meId, target) {
   return serializeConversation(await loadConversation(conv._id), meId);
 }
 
-async function listMessages(conversationId, userId, { before, limit = 30 } = {}) {
+/**
+ * One page of a chat, going back in time. First page: the latest messages.
+ * Next page: `before` = the returned `nextCursor` ("<createdAt>_<id>"; a bare
+ * date from older app builds still works). Messages come oldest-first, ready
+ * to draw; `hasMore` is kept for older app builds.
+ */
+async function listMessages(conversationId, userId, { before, limit } = {}) {
   await getConversationFor(conversationId, userId);
-  const q = { conversation: conversationId };
-  if (before && !Number.isNaN(Date.parse(before))) q.createdAt = { $lt: new Date(before) };
-  const size = Math.min(Math.max(Number(limit) || 30, 1), 100);
-  const msgs = await Message.find(q)
-    .sort({ createdAt: -1 })
-    .limit(size + 1)
+  const size = pageSize(limit, 30, 100);
+  const query = Message.find({ conversation: conversationId, ...olderThan(parseCursor(before)) })
+    .sort({ createdAt: -1, _id: -1 })
     .lean();
-  const hasMore = msgs.length > size;
+  const { rows, nextCursor } = await page(query, size);
   // Oldest first for rendering; shared tapes get their preview card.
-  return { messages: await attachReelCards(msgs.slice(0, size).reverse()), hasMore };
+  return { messages: await attachReelCards(rows.reverse()), hasMore: Boolean(nextCursor), nextCursor };
 }
 
 /**
@@ -359,6 +382,7 @@ module.exports = {
   emitToUser,
   getConversationFor,
   listConversations,
+  listConversationsPage,
   findOrCreateConversation,
   listMessages,
   sendMessage,

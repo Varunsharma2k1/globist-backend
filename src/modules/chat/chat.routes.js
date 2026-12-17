@@ -15,11 +15,17 @@ const wrap = (fn) => async (req, res, next) => {
   }
 };
 
-// GET /api/chat/conversations
+// GET /api/chat/conversations?cursor=&limit=30 → { conversations, nextCursor }
+// Without `limit` (older app builds): the first 100, as before.
 router.get(
   '/conversations',
   wrap(async (req, res) => {
-    res.json({ conversations: await chat.listConversations(req.user._id) });
+    const { cursor, limit } = req.query;
+    if (!cursor && !limit) {
+      res.json({ conversations: await chat.listConversations(req.user._id), nextCursor: null });
+      return;
+    }
+    res.json(await chat.listConversationsPage(req.user._id, { cursor, limit }));
   })
 );
 
@@ -48,7 +54,7 @@ router.post(
   })
 );
 
-// GET /api/chat/conversations/:id/messages?before=<iso>&limit=30
+// GET /api/chat/conversations/:id/messages?before=<cursor>&limit=30 → { messages, hasMore, nextCursor }
 router.get(
   '/conversations/:id/messages',
   wrap(async (req, res) => {

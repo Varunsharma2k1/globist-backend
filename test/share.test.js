@@ -161,6 +161,18 @@ test('share targets: recent chats first, then follows, each person once, searcha
     search.map((t) => t.name),
     ['Zoya']
   );
+
+  // Someone I both chat with and follow shows once, as the chat.
+  const kabir = (await call('GET', '/chat/share-targets?q=kab', null, me.token)).data.targets;
+  assert.deepEqual(
+    kabir.map((t) => t.name),
+    ['Kabir']
+  );
+  assert.ok(kabir[0].conversationId);
+
+  // Typed symbols are plain text, not patterns: "." doesn't match every name.
+  const dot = (await call('GET', '/chat/share-targets?q=.', null, me.token)).data.targets;
+  assert.equal(dot.length, 0);
 });
 
 test('plain text messages still work and still need text', async () => {

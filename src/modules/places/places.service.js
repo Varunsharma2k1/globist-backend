@@ -79,6 +79,8 @@ const STATE_CODE = new Map(
   Object.entries(STATE_NAMES).flatMap(([code, names]) => names.map((n) => [letters(n), code]))
 );
 const stateCode = (name) => STATE_CODE.get(letters(name)) || null;
+/** "HP" -> "Himachal Pradesh" (the first, everyday spelling). */
+const stateName = (code) => STATE_NAMES[code]?.[0] || null;
 
 /** Same normalization MongoDB uses when grouping ($toLower + $trim). */
 const keyOf = (location) =>
@@ -224,4 +226,4 @@ function livePlaces() {
   });
 }
 
-module.exports = { livePlaces, warm, resolve, _internal: { matchGazetteer, stateCode, keyOf } };
+module.exports = { livePlaces, warm, resolve, stateName, _internal: { matchGazetteer, stateCode, keyOf } };

@@ -27,11 +27,14 @@ router.delete(
   })
 );
 
-// GET /api/notifications -> newest first, with who did it and the tape
+// GET /api/notifications?paged=1&cursor=&limit=30 -> { notifications, nextCursor }
+// Newest activity first, with who did it and the tape. Without `paged`
+// (older app builds): the latest 50 as a plain array, as before.
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    res.json(await service.list(req.user._id, req.query));
+    if (req.query.paged) res.json(await service.listPage(req.user._id, req.query));
+    else res.json(await service.list(req.user._id, req.query));
   })
 );
 

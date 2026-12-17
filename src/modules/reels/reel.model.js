@@ -21,6 +21,9 @@ const reelSchema = new mongoose.Schema(
     // Legacy: likes now live in the Like collection. Hidden from every query.
     likedBy: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], select: false },
     musicTitle: { type: String, default: '' },
+    // Posted with "Sound off": the transcoder drops the audio track, and the
+    // app always plays this tape silent (its sound button can't turn it on).
+    muted: { type: Boolean, default: false },
     creatorHandle: { type: String, default: '' },
     creatorTier: { type: String, enum: ['bronze', 'silver', 'gold', 'elite'], default: 'bronze' },
     views: { type: Number, default: 0 },

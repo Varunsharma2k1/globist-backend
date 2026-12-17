@@ -86,7 +86,7 @@ router.post('/', auth, async (req, res, next) => {
   if (env.isProd) return res.status(410).json({ message: 'Use /api/media/reels to post a tape' });
   try {
     // agencyId / isAffiliate from the client are ignored: tagging comes only from a verified booking.
-    const { caption, tags, location, bookingId, imageType, musicTitle, mediaUrl } = req.body || {};
+    const { caption, tags, location, bookingId, imageType, musicTitle, mediaUrl, muted } = req.body || {};
 
     const postingUser = req.user; // posting requires sign-in
     const affiliation = await resolveAffiliation(postingUser, bookingId);
@@ -100,6 +100,7 @@ router.post('/', auth, async (req, res, next) => {
       imageType: imageType || 'mountain',
       mediaUrl: mediaUrl || '',
       musicTitle: musicTitle || '',
+      muted: muted === true,
       creatorHandle: `@${postingUser.name.toLowerCase().replace(/\s+/g, '_')}`,
       creatorTier: postingUser.explorerTier || 'bronze',
       likes: 0,

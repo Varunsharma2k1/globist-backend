@@ -35,6 +35,7 @@ server/
 │   │   razorpay · push (FCM) · sms (MSG91) · email (SES) · maps (Google)
 │   ├── shared/              ← used by every module
 │   │   ├── http.js            HttpError, asyncHandler
+│   │   ├── cursor.js          cursor paging helpers used by every list
 │   │   └── middleware/        auth (JWT) · requestId · rateLimit · idempotency · errorHandler
 │   ├── modules/             ← one folder per HLD service (see ownership below)
 │   │   └── index.js           route registry: [mountPath, router]
@@ -65,7 +66,7 @@ Each module can be built by a different person at the same time. Fill in the own
 | `reviews` | Agency reviews (comments; verified-traveller badge from bookings) | `/api/reviews` | Mongo | |
 | `places` | Live map pins (tape counts per location; geocode cache) | `/api/places` | Mongo + geocoder | |
 | `support` | Problem reports from the app | `/api/support` | Mongo | |
-| `chat` | Chat (not in the HLD; Socket.IO) | `/api/chat` + `/socket.io` | Mongo | |
+| `chat` | Chat and reel sharing (Socket.IO) | `/api/chat` + `/socket.io` | Mongo | |
 | `health` | Ops | `/api/health` | — | |
 
 ### Rules that keep parallel work conflict-free
@@ -167,11 +168,31 @@ Without `pay: true` the legacy instant-confirm flow still runs, so the current a
 1. **Posting is idempotent.** The app makes a `clientId` before sending and shows the comment at once as "Posting…". Retries (2, 5, 15, 30, 60 s) reuse that id, and the unique index `{user, clientId}` makes sure a retry never creates a second comment.
 2. **One level of replies**, like Instagram. A reply to a reply is attached to the top comment. `replyCount` on the parent is a `$inc`, so "View N replies" needs no count query.
 3. **Comment likes** are one `CommentLike` row per (user, comment), a unique index, so a double tap can't count twice. `likes` on the comment is a `$inc`. Likes are grouped into one notification per comment.
-4. **Paging uses a cursor** (`<createdAt>_<_id>`), not page numbers, so new comments arriving never shift or repeat a page. Top comments are newest first; replies oldest first.
+4. **Paging uses a cursor** (`<createdAt>_<_id>`), not page numbers, so new comments arriving never shift or repeat a page. Top comments are newest first; replies oldest first. Every other list pages the same way (see *Paging* below).
 5. **Deleting** removes the comment, its replies and their likes, and lowers the tape's count by the number removed.
 6. **Routes:** `GET/POST /reels/:id/comments`, `GET /reels/comments/:id/replies`, `PUT/DELETE /reels/comments/:id/like`, `DELETE /reels/comments/:id`.
 
 **Chat**: Socket.IO at `/socket.io`, with JWT in `auth.token` and per-user rooms. The Redis adapter switches on with `REDIS_URL`, so it works across many instances. Offline recipients get an FCM push.
+- A reel card in a message carries `mediaUrl`, so the app can start downloading the video before you tap it.
+- Share-sheet search (`GET /chat/share-targets?q=`) joins follows to users in the database (`$lookup`), so it finds anyone you follow, not only the first page.
+
+**Paging (cursor)** (`shared/cursor.js`). Every list that can grow uses the same pattern:
+1. The cursor is the date and `_id` of the last row the app has (`"<dateISO>_<id>"`). The next page is "rows after this one", which the index finds directly, so page 500 costs the same as page 1.
+2. We fetch `limit + 1` rows. If the extra row exists there is another page, and the answer carries `nextCursor` (`null` means the end). No `COUNT` query.
+3. Ties on the same millisecond are broken by `_id`, so no row is skipped or shown twice.
+
+| List | Endpoint | Sorted by | Page |
+|---|---|---|---|
+| Reel comments · replies | `GET /reels/:id/comments?before=` · `/reels/comments/:id/replies?after=` | `createdAt` | 30 · 20 |
+| Chat messages | `GET /chat/conversations/:id/messages?before=` | `createdAt`, newest first | 30 |
+| Inbox chats | `GET /chat/conversations?cursor=&limit=` | `updatedAt` | 30 |
+| Notifications | `GET /notifications?paged=1&cursor=` | `lastActivityAt` | 30 |
+| Community posts | `GET /communities/:slug/posts?paged=1&cursor=` | `createdAt`, newest first | 20 |
+| Post comments | `GET /communities/posts/:id/comments?after=` | `createdAt`, oldest first | 30 |
+
+- **Old app builds keep working:** without `paged=1` (or `cursor`/`limit` for chats) each endpoint answers in its old shape.
+- **The app keeps a saved copy** of the first page of each inbox list (and the latest 30 messages of 25 chats) and shows it at once, then refreshes quietly. Saved copies are per account and are deleted on sign-out.
+- **One-off repair:** old notifications without `lastActivityAt` sort wrongly. Run `node scripts/backfill-notification-activity.js --dry-run`, then without `--dry-run`.
 
 ## Running the pieces
 

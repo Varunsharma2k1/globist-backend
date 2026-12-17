@@ -17,6 +17,7 @@ const mongoose = require('mongoose');
 const { HttpError } = require('../../shared/http');
 const Conversation = require('./conversation.model');
 const Follow = require('../users/follow.model');
+const User = require('../users/user.model');
 const Reel = require('../reels/reel.model');
 const chat = require('./chat.service');
 
@@ -29,6 +30,34 @@ const isId = (v) => typeof v === 'string' && mongoose.isValidObjectId(v);
 const cleanIds = (list) => (Array.isArray(list) ? [...new Set(list.filter(isId))] : []);
 
 // ── The grid ────────────────────────────────────────────────────────────────
+
+/** Makes typed text safe to use inside a RegExp ("a.b" matches a dot, not any letter). */
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Searching: people I follow (side 'following') or who follow me (side
+ * 'follower') whose name or username contains `search`, newest first.
+ *
+ * Done by the database over ALL of them, so it scales: someone with 5,000
+ * follows still finds the one they followed two years ago. (The list
+ * without a search only looks at the latest 200, which is plenty to show.)
+ * Uses the follow indexes to find my rows, then joins each to its user.
+ */
+async function searchFollows(meId, side, search, limit) {
+  const meField = side === 'following' ? 'follower' : 'following'; // the column that is me
+  const re = new RegExp(escapeRegex(search), 'i');
+  const rows = await Follow.aggregate([
+    { $match: { [meField]: new mongoose.Types.ObjectId(String(meId)) } },
+    { $sort: { createdAt: -1 } },
+    { $lookup: { from: User.collection.name, localField: side, foreignField: '_id', as: 'person' } },
+    { $unwind: '$person' }, // drops rows whose user was deleted
+    { $match: { $or: [{ 'person.name': re }, { 'person.username': re }] } },
+    { $limit: limit },
+    // Only what the grid needs (never the password hash etc.).
+    { $project: { _id: 0, person: { _id: 1, name: 1, avatar: 1, role: 1 } } },
+  ]);
+  return rows.map((r) => r.person);
+}
 
 /**
  * Who to show in the share sheet, best first:
@@ -43,18 +72,40 @@ const cleanIds = (list) => (Array.isArray(list) ? [...new Set(list.filter(isId))
  */
 async function shareTargets(meId, { q } = {}) {
   const me = String(meId);
+  const search = typeof q === 'string' ? q.trim().toLowerCase().slice(0, 50) : '';
 
-  // Three lists, fetched in parallel.
-  const [conversations, followingRows, followerRows] = await Promise.all([
+  // Three lists, fetched in parallel. Searching: the database filters the
+  // follows (see searchFollows); otherwise the latest 200 of each.
+  const [conversations, following, followers] = await Promise.all([
     chat.listConversations(meId),
-    Follow.find({ follower: meId }).sort({ createdAt: -1 }).limit(200).populate('following', PERSON_FIELDS).lean(),
-    Follow.find({ following: meId }).sort({ createdAt: -1 }).limit(200).populate('follower', PERSON_FIELDS).lean(),
+    search
+      ? searchFollows(meId, 'following', search, MAX_TARGETS)
+      : Follow.find({ follower: meId })
+          .sort({ createdAt: -1 })
+          .limit(200)
+          .populate('following', PERSON_FIELDS)
+          .lean()
+          .then((rows) => rows.map((r) => r.following)),
+    search
+      ? searchFollows(meId, 'follower', search, MAX_TARGETS)
+      : Follow.find({ following: meId })
+          .sort({ createdAt: -1 })
+          .limit(200)
+          .populate('follower', PERSON_FIELDS)
+          .lean()
+          .then((rows) => rows.map((r) => r.follower)),
   ]);
 
   const targets = [];
   const seenUsers = new Set([me]); // never suggest yourself
 
   for (const c of conversations) {
+    // Searching: only chats whose name matches. (Their people still count
+    // as "seen", so they're not listed twice below.)
+    if (search && !(c.other.name || '').toLowerCase().includes(search)) {
+      if (c.kind !== 'group') seenUsers.add(String(c.other._id));
+      continue;
+    }
     const isGroup = c.kind === 'group';
     const otherId = isGroup ? null : String(c.other._id);
     if (otherId) seenUsers.add(otherId);
@@ -68,7 +119,7 @@ async function shareTargets(meId, { q } = {}) {
     });
   }
 
-  const people = [...followingRows.map((r) => r.following), ...followerRows.map((r) => r.follower)];
+  const people = [...following, ...followers];
   for (const person of people) {
     if (!person || seenUsers.has(String(person._id))) continue; // deleted user, or already listed
     seenUsers.add(String(person._id));
@@ -82,9 +133,7 @@ async function shareTargets(meId, { q } = {}) {
     });
   }
 
-  const search = typeof q === 'string' ? q.trim().toLowerCase() : '';
-  const matches = search ? targets.filter((t) => t.name.toLowerCase().includes(search)) : targets;
-  return { targets: matches.slice(0, MAX_TARGETS) };
+  return { targets: targets.slice(0, MAX_TARGETS) };
 }
 
 // ── Sending ─────────────────────────────────────────────────────────────────

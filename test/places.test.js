@@ -107,3 +107,26 @@ test('state names map to the map codes', () => {
   assert.equal(stateCode('National Capital Territory of Delhi'), 'DL');
   assert.equal(stateCode('Narnia'), null);
 });
+
+test('suggest: typed text -> matching places, tagged ones first', async () => {
+  // Uses the tapes posted by the tests above (3x Manali, 41x Orchha).
+  await cache.del('places:live:v1');
+  const ask = async (q) => (await call('GET', `/places/suggest?q=${encodeURIComponent(q)}`)).data.suggestions;
+
+  const man = await ask('man');
+  assert.equal(man[0].name, 'Manali'); // name starts with "man" + already has tapes
+  assert.equal(man[0].label, 'Manali, Himachal Pradesh');
+  assert.equal(man[0].subtitle, 'Himachal Pradesh');
+  assert.ok(man[0].tapes >= 3);
+
+  assert.equal((await ask('kaza'))[0].name, 'Spiti (Kaza)'); // matches a word inside the name
+  assert.equal((await ask('Manali, Him'))[0].name, 'Manali'); // only the part before the comma counts
+  assert.ok((await ask('himachal')).every((s) => s.subtitle === 'Himachal Pradesh')); // by state
+  assert.ok((await ask('orch')).some((s) => s.label === 'Orchha, Madhya Pradesh')); // a tagged place not in the gazetteer
+  assert.deepEqual(await ask('zzzz'), []); // nothing matches, no Google key -> empty
+
+  const popular = await ask(''); // box just tapped: most-tagged places first
+  assert.equal(popular[0].name, 'Orchha'); // 41 tapes (previous test) beats Manali's 3
+  assert.equal(popular[1].name, 'Manali');
+  assert.ok(popular.length <= 8);
+});

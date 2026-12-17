@@ -45,11 +45,14 @@ router.delete(
 );
 
 // Posts
+// GET /:slug/posts?paged=1&cursor=&limit=20 → { posts, nextCursor }, newest first.
+// Without `paged` (older app builds): the latest 100 as a plain array.
 router.get(
   '/:slug/posts',
   optionalAuth,
   asyncHandler(async (req, res) => {
-    res.json(await communities.listPosts(req.params.slug, req.user?._id));
+    if (req.query.paged) res.json(await communities.listPostsPage(req.params.slug, req.user?._id, req.query));
+    else res.json(await communities.listPosts(req.params.slug, req.user?._id));
   })
 );
 router.post(
@@ -60,11 +63,20 @@ router.post(
     res.status(201).json(await communities.createPost(req.user, req.params.slug, req.body));
   })
 );
+// GET /posts/:id?paged=1 → the post + its first 30 comments + commentsNextCursor
 router.get(
   '/posts/:id',
   optionalAuth,
   asyncHandler(async (req, res) => {
-    res.json(await communities.getPost(req.params.id, req.user?._id));
+    res.json(await communities.getPost(req.params.id, req.user?._id, { paged: Boolean(req.query.paged) }));
+  })
+);
+// GET /posts/:id/comments?after=<cursor>&limit=30 → { comments, nextCursor }, oldest first
+router.get(
+  '/posts/:id/comments',
+  optionalAuth,
+  asyncHandler(async (req, res) => {
+    res.json(await communities.listComments(req.params.id, req.user?._id, req.query));
   })
 );
 router.post(

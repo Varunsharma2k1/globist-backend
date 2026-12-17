@@ -115,7 +115,7 @@ router.post(
   auth,
   asyncHandler(async (req, res) => {
     // agencyId / isAffiliate from the client are ignored: tagging comes only from a verified booking.
-    const { key, caption, tags, location, bookingId, imageType, musicTitle } = req.body || {};
+    const { key, caption, tags, location, bookingId, imageType, musicTitle, muted } = req.body || {};
     if (!key || !key.startsWith(`reels/${req.user._id}/`)) throw new HttpError(400, 'Invalid upload key');
     if (!(await storage.exists({ key, bucket: 'raw' })))
       throw new HttpError(400, 'Upload not found — PUT the file first');
@@ -129,6 +129,7 @@ router.post(
       location: typeof location === 'string' ? location.slice(0, 200) : '',
       imageType: imageType || 'mountain',
       musicTitle: musicTitle || '',
+      muted: muted === true, // "Sound off" on Post Tape: the transcoder removes the audio
       creatorHandle: `@${req.user.name.toLowerCase().replace(/\s+/g, '_')}`,
       creatorTier: req.user.explorerTier || 'bronze',
       status: 'processing',

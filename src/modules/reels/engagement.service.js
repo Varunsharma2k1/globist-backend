@@ -77,34 +77,9 @@ async function likedAmong(userId, reelIds) {
 // Instagram-style: top-level comments newest first, one level of replies
 // (oldest first), likes on comments, idempotent posting.
 
-const MAX_PAGE = 50;
-const pageSize = (raw, fallback) => Math.min(Math.max(parseInt(raw, 10) || fallback, 1), MAX_PAGE);
-
-/**
- * Cursor "<createdAt ISO>_<id>" → { at, id }. A bare ISO date (older app
- * builds) gives { at, id: null }. Anything unreadable → null (first page).
- * The id breaks ties between comments saved in the same millisecond, so a
- * page never skips or repeats one.
- */
-function parseCursor(raw) {
-  if (typeof raw !== 'string' || !raw) return null;
-  const [iso, id] = raw.split('_');
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return null;
-  if (id && !mongoose.isValidObjectId(id)) return null;
-  return { at, id: id || null };
-}
-
-/** Mongo filter for "older than the cursor" (newest-first lists). */
-const olderThan = (c) =>
-  c.id
-    ? { $or: [{ createdAt: { $lt: c.at } }, { createdAt: c.at, _id: { $lt: c.id } }] }
-    : { createdAt: { $lt: c.at } };
-/** …and "newer than the cursor" (oldest-first lists, i.e. replies). */
-const newerThan = (c) =>
-  c.id
-    ? { $or: [{ createdAt: { $gt: c.at } }, { createdAt: c.at, _id: { $gt: c.id } }] }
-    : { createdAt: { $gt: c.at } };
+// Cursor helpers ("<createdAt>_<id>", see shared/cursor.js), shared with
+// every other paged list in the app.
+const { parseCursor, olderThan, newerThan, pageSize } = require('../../shared/cursor');
 
 /** Adds `likedByMe` to each comment, with one query for the whole page. */
 async function withLikedByMe(comments, viewerId) {
