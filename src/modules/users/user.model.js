@@ -23,6 +23,9 @@ const userSchema = new mongoose.Schema(
     interests: [{ type: String }],
     // Public @handle: unique, lowercase letters / numbers / . / _ (set in Edit profile).
     username: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
+    // Author of the communities' starter posts (communities.starter.js), not a
+    // person: no email or password, so nobody can sign in as it.
+    starterAuthor: { type: Boolean },
     website: { type: String, default: '' },
     bio: { type: String, default: '' },
     location: { type: String, default: '' },

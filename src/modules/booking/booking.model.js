@@ -21,6 +21,8 @@ const bookingSchema = new mongoose.Schema(
     referralPointsUsed: { type: Number, default: 0 },
     status: { type: String, enum: ['pending', 'confirmed', 'completed', 'cancelled'], default: 'confirmed' },
     referredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    // Booked from a community "Join my trip" post (its author is referredBy).
+    communityPost: { type: mongoose.Schema.Types.ObjectId, ref: 'CommunityPost' },
     // Razorpay flow (HLD C): pending -> confirmed on verified webhook/callback.
     payment: {
       provider: { type: String, enum: ['razorpay', 'none'], default: 'none' },
@@ -59,6 +61,8 @@ bookingSchema.set('toJSON', {
     return ret;
   },
 });
+// "N joined" on a Join my trip post: bookings made from it.
+bookingSchema.index({ communityPost: 1 }, { sparse: true });
 // Demand signals ("N booked this month") per trip.
 bookingSchema.index({ trip: 1, createdAt: -1 });
 // Agency dashboard, bookings list and earnings all filter by agency + status.

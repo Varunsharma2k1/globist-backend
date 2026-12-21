@@ -40,58 +40,63 @@ router.post(
   })
 );
 
-// POST /api/media/avatar-upload-url { contentType, size } -> presigned PUT to
-// the PUBLIC media bucket + the URL to save on the profile.
-const AVATAR_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
+const PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+
+/**
+ * A presigned PUT for one photo in the PUBLIC media bucket (served by the
+ * CDN), under `<folder>/<userId>/<random>.<ext>`. The size is signed into the
+ * URL, so R2 refuses a bigger file. The photo never passes through this API.
+ * Returns { uploadUrl, method, headers, key, publicUrl }.
+ */
+async function photoUploadTarget(req, folder, maxBytes) {
+  const { contentType } = req.body || {};
+  const size = Number(req.body?.size);
+  const ext = PHOTO_TYPES[contentType];
+  if (!ext) throw new HttpError(400, 'Photo must be JPEG, PNG or WebP');
+  if (!Number.isInteger(size) || size <= 0) throw new HttpError(400, 'size (bytes) is required');
+  if (size > maxBytes) throw new HttpError(413, `Photo is too large (max ${maxBytes / 1024 / 1024} MB)`);
+  const key = `${folder}/${req.user._id}/${crypto.randomBytes(12).toString('hex')}.${ext}`;
+  const target = await storage.createUploadUrl({
+    key,
+    contentType,
+    bucket: 'media',
+    contentLength: size,
+    cacheControl: 'public, max-age=31536000, immutable', // a key never changes: cache forever
+  });
+  return { ...target, publicUrl: storage.publicUrl(key) };
+}
+
+// POST /api/media/avatar-upload-url { contentType, size } -> the profile photo
 router.post(
   '/avatar-upload-url',
   auth,
   rateLimit({ name: 'avatar-upload', max: 10 }),
   asyncHandler(async (req, res) => {
-    const { contentType } = req.body || {};
-    const size = Number(req.body?.size);
-    const ext = AVATAR_TYPES[contentType];
-    if (!ext) throw new HttpError(400, 'Photo must be JPEG, PNG or WebP');
-    if (!Number.isInteger(size) || size <= 0) throw new HttpError(400, 'size (bytes) is required');
-    if (size > AVATAR_MAX_BYTES) throw new HttpError(413, 'Photo is too large (max 5 MB)');
-    const key = `avatars/${req.user._id}/${crypto.randomBytes(12).toString('hex')}.${ext}`;
-    const target = await storage.createUploadUrl({
-      key,
-      contentType,
-      bucket: 'media',
-      contentLength: size,
-      cacheControl: 'public, max-age=31536000, immutable',
-    });
-    res.json({ ...target, publicUrl: storage.publicUrl(key) });
+    res.json(await photoUploadTarget(req, 'avatars', 5 * 1024 * 1024));
   })
 );
 
-// POST /api/media/trip-photo-upload-url { contentType, size } -> presigned PUT
-// to the PUBLIC media bucket for a photo on one of the agency's trips. The
-// key is tied to this account, and the trip form only accepts URLs under it.
-const TRIP_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+// POST /api/media/trip-photo-upload-url { contentType, size } -> a photo on
+// one of the agency's trips. The trip form only accepts URLs under its key.
 router.post(
   '/trip-photo-upload-url',
   auth,
   rateLimit({ name: 'trip-photo-upload', max: 40 }),
   asyncHandler(async (req, res) => {
     if (req.user.role !== 'agency') throw new HttpError(403, 'Only agency accounts can add trip photos');
-    const { contentType } = req.body || {};
-    const size = Number(req.body?.size);
-    const ext = AVATAR_TYPES[contentType];
-    if (!ext) throw new HttpError(400, 'Photo must be JPEG, PNG or WebP');
-    if (!Number.isInteger(size) || size <= 0) throw new HttpError(400, 'size (bytes) is required');
-    if (size > TRIP_PHOTO_MAX_BYTES) throw new HttpError(413, 'Photo is too large (max 8 MB)');
-    const key = `trips/${req.user._id}/${crypto.randomBytes(12).toString('hex')}.${ext}`;
-    const target = await storage.createUploadUrl({
-      key,
-      contentType,
-      bucket: 'media',
-      contentLength: size,
-      cacheControl: 'public, max-age=31536000, immutable',
-    });
-    res.json({ ...target, publicUrl: storage.publicUrl(key) });
+    res.json(await photoUploadTarget(req, 'trips', 8 * 1024 * 1024));
+  })
+);
+
+// POST /api/media/post-photo-upload-url { contentType, size } -> a photo for a
+// community post (up to 4 per post). A new post only accepts URLs under this
+// account's key that were really uploaded (see communities.photos.js).
+router.post(
+  '/post-photo-upload-url',
+  auth,
+  rateLimit({ name: 'post-photo-upload', max: 40 }),
+  asyncHandler(async (req, res) => {
+    res.json(await photoUploadTarget(req, 'posts', 8 * 1024 * 1024));
   })
 );
 
@@ -101,7 +106,7 @@ router.put(
   asyncHandler(async (req, res) => {
     if (env.features.storage || env.isProd) throw new HttpError(404, 'Not found');
     const key = decodeURIComponent(req.params[0]);
-    if (!/^(reels|avatars|trips)\/[a-f0-9]{24}\/[a-f0-9]{24}\.\w+$/.test(key)) throw new HttpError(400, 'Bad key');
+    if (!/^(reels|avatars|trips|posts)\/[a-f0-9]{24}\/[a-f0-9]{24}\.\w+$/.test(key)) throw new HttpError(400, 'Bad key');
     if (Number(req.headers['content-length'] || 0) > MAX_BYTES) throw new HttpError(413, 'File too large');
     const file = storage.localPath(req.params.bucket, key);
     await fs.promises.mkdir(path.dirname(file), { recursive: true });
