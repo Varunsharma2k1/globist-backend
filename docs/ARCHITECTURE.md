@@ -153,7 +153,7 @@ Without `pay: true` the legacy instant-confirm flow still runs, so the current a
 - **Reuse detection:** replaying a refresh token that was already rotated (outside a 60 s grace window) revokes the session.
 - **Revoking** a session (logout, logout-all, theft) writes `auth:revoked:<sid>` to the cache, so its access tokens die immediately, and disconnects its chat sockets.
 - **Routes:** `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/logout-all`, `GET /auth/sessions`, `DELETE /auth/sessions/:id`.
-- **Rate limits:** login is limited per IP and per email.
+- **Rate limits:** login is limited per IP and per email; chat sends per user (see Chat).
 - **App side:** tokens live only in SecureStore (`mobile/src/api/tokenStore.js`), and the API client refreshes them silently.
 - **Rule:** any future password change must call `sessions.revokeAllForUser(userId, { exceptSid })`.
 
@@ -173,6 +173,9 @@ Without `pay: true` the legacy instant-confirm flow still runs, so the current a
 6. **Routes:** `GET/POST /reels/:id/comments`, `GET /reels/comments/:id/replies`, `PUT/DELETE /reels/comments/:id/like`, `DELETE /reels/comments/:id`.
 
 **Chat**: Socket.IO at `/socket.io`, with JWT in `auth.token` and per-user rooms. The Redis adapter switches on with `REDIS_URL`, so it works across many instances. Offline recipients get an FCM push.
+
+- **Presence (online status):** stored in Redis when `REDIS_URL` is set (`presence:u:<userId>` hash per server, `presence:all` sorted set), renewed every 30 s and expiring after 90 s, so it is correct across instances and a crashed instance's users drop off on their own. Without Redis it is in memory on one server. Online/offline events and `presence:query` answers go only to people you have a 1:1 chat with.
+- **Send rate limit:** at most `RATE_LIMIT_CHAT_MAX` (30) messages per `RATE_LIMIT_CHAT_WINDOW_SEC` (10 s) per user, shared by the socket and REST send paths; over it the send fails with 429 / "too fast". Sharing a tape to many chats is capped separately (max recipients).
 - A reel card in a message carries `mediaUrl`, so the app can start downloading the video before you tap it.
 - Share-sheet search (`GET /chat/share-targets?q=`) joins follows to users in the database (`$lookup`), so it finds anyone you follow, not only the first page.
 
