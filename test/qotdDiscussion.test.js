@@ -136,9 +136,9 @@ test('@mentions: only people in the thread, only if written, and they get notifi
   await new Promise((r) => setTimeout(r, 300)); // notifications are fire-and-forget
   const inbox = await call('GET', '/notifications', null, riya.token);
   const list = inbox.data.notifications || inbox.data.items || inbox.data;
-  const mention = list.find((n) => n.type === 'qotd_mention');
+  const mention = list.find((item) => item.type === 'qotd_mention');
   assert.ok(mention, 'Riya is notified');
   assert.equal(String(mention.question), q.id);
   assert.equal(mention.text, '@Riya totally agree');
-  assert.equal(list.filter((n) => n.type === 'qotd_mention').length, 1);
+  assert.equal(list.filter((item) => item.type === 'qotd_mention').length, 1);
 });

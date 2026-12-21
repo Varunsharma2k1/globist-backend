@@ -13,7 +13,7 @@
  *   message:new       { message, conversation }
  *   conversation:read { conversationId, userId, at }
  *   typing            { conversationId, userId, isTyping }
- *   presence          { userId, online }
+ *   presence          { userId, online }  (only to people you have a 1:1 chat with)
  *   plan:updated      { planId, reason } (after plan:subscribe { planId })
  */
 const { Server } = require('socket.io');
@@ -51,12 +51,26 @@ function attachSocket(httpServer, { origins }) {
     }
   });
 
+  /**
+   * Tell the people `userId` chats with 1:1 that they came online / went
+   * offline. Not everyone: strangers shouldn't see your status, and a
+   * broadcast to every socket gets expensive as the app grows.
+   */
+  async function sharePresence(userId, online) {
+    const contacts = await chat.directContactIds(userId);
+    if (contacts.length) io.to(contacts.map((id) => `user:${id}`)).emit('presence', { userId, online });
+  }
+  const logError = (err) => console.error('[socket presence]', err);
+
   io.on('connection', (socket) => {
     const userId = socket.data.userId;
     const typingAt = new Map(); // conversationId -> last "typing" fan-out (throttle)
     socket.join(`user:${userId}`);
     socket.join(`session:${socket.data.sid}`); // kicked when that session is revoked
-    if (presence.connected(userId)) socket.broadcast.emit('presence', { userId, online: true });
+    presence
+      .connected(userId)
+      .then((cameOnline) => cameOnline && sharePresence(userId, true))
+      .catch(logError);
 
     const handler = (fn) => async (payload, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
@@ -71,6 +85,7 @@ function attachSocket(httpServer, { origins }) {
     socket.on(
       'message:send',
       handler(async ({ conversationId, text, clientId, reelId }) => {
+        await chat.checkSendRate(userId);
         const { message } = await chat.sendMessage(conversationId, userId, { text, clientId, reelId });
         return { message };
       })
@@ -121,15 +136,23 @@ function attachSocket(httpServer, { origins }) {
       })
     );
 
+    // "Which of these people are online?" Answered only for your 1:1
+    // contacts; anyone else is simply left out (reads as offline).
     socket.on(
       'presence:query',
-      handler(async ({ userIds = [] }) => ({
-        online: (Array.isArray(userIds) ? userIds.slice(0, 200) : []).filter(presence.isOnline),
-      }))
+      handler(async ({ userIds = [] }) => {
+        const asked = (Array.isArray(userIds) ? userIds.slice(0, 200) : []).map(String);
+        if (!asked.length) return { online: [] };
+        const contacts = new Set(await chat.directContactIds(userId));
+        return { online: await presence.whoIsOnline(asked.filter((id) => contacts.has(id))) };
+      })
     );
 
     socket.on('disconnect', () => {
-      if (presence.disconnected(userId)) socket.broadcast.emit('presence', { userId, online: false });
+      presence
+        .disconnected(userId)
+        .then((wentOffline) => wentOffline && sharePresence(userId, false))
+        .catch(logError);
     });
   });
 

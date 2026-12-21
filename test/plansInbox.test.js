@@ -29,6 +29,8 @@ let base;
 let trips;
 before(async () => {
   await connectDB();
+  // "One open vote per plan" is a unique index: build it before the tests.
+  await PlanPoll.syncIndexes();
   server = app.listen(0);
   base = `http://localhost:${server.address().port}/api`;
   const agency = await Agency.create({ name: 'Inbox Co', rating: 4.5 });

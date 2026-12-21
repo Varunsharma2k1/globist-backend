@@ -25,9 +25,11 @@ const LIVE = { status: { $ne: 'archived' } };
 // Plans made before lastActivityAt existed: copy updatedAt once per process.
 let backfill;
 const ensureBackfill = () =>
-  (backfill ||= Plan.updateMany({ lastActivityAt: { $exists: false } }, [
-    { $set: { lastActivityAt: '$updatedAt' } },
-  ]).catch(() => (backfill = null)));
+  (backfill ||= Plan.updateMany(
+    { lastActivityAt: { $exists: false } },
+    [{ $set: { lastActivityAt: '$updatedAt' } }],
+    { updatePipeline: true } // Mongoose 9: a list of stages must be allowed explicitly
+  ).catch(() => (backfill = null)));
 
 const encode = (p) => Buffer.from(`${p.lastActivityAt.toISOString()}_${p._id}`).toString('base64url');
 function decode(cursor) {

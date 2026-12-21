@@ -23,6 +23,9 @@ const userSchema = new mongoose.Schema(
     interests: [{ type: String }],
     // Public @handle: unique, lowercase letters / numbers / . / _ (set in Edit profile).
     username: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
+    // Author of the communities' starter posts (communities.starter.js), not a
+    // person: no email or password, so nobody can sign in as it.
+    starterAuthor: { type: Boolean },
     website: { type: String, default: '' },
     bio: { type: String, default: '' },
     location: { type: String, default: '' },
@@ -59,11 +62,11 @@ const userSchema = new mongoose.Schema(
 );
 
 // Hash password before save
-userSchema.pre('save', async function (next) {
-  if (!this.password || !this.isModified('password')) return next();
+// (async, no next(): Mongoose 9 waits for the returned promise.)
+userSchema.pre('save', async function () {
+  if (!this.password || !this.isModified('password')) return;
   const salt = await bcrypt.genSalt(env.auth.bcryptRounds);
   this.password = await bcrypt.hash(this.password, salt);
-  next();
 });
 
 // Compare password

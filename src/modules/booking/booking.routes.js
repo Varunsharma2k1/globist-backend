@@ -14,6 +14,7 @@ const notifications = require('../notifications/notifications.service');
 const { isPublicTrip, isPublicAgency } = require('../trips/trips.service');
 const { quote } = require('./pricing');
 const { tapeReward, referralReward } = require('./rewards');
+const joinTrip = require('../communities/communities.joinTrip');
 const seats = require('./seats');
 const { undoRewards } = require('./booking.service');
 const { ticketFields } = require('./ticketFields');
@@ -24,8 +25,18 @@ const HOLD_SEC = 600; // HLD: seat hold SET NX EX 600
 // POST /api/bookings — Create a booking
 router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), async (req, res, next) => {
   try {
-    const { tripId, checkIn, adults, children, paymentMethod, referralPointsUsed, referredBy, pay, occupancy } =
-      req.body;
+    const {
+      tripId,
+      checkIn,
+      adults,
+      children,
+      paymentMethod,
+      referralPointsUsed,
+      referredBy,
+      pay,
+      occupancy,
+      communityPostId,
+    } = req.body;
     // pay: true -> HLD flow (pending + Razorpay order, confirmed by webhook).
     // Without it the legacy instant-confirm flow runs, so today's app keeps working.
     const payFlow = pay === true;
@@ -63,10 +74,16 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
       end = batch.end;
     }
 
+    // Booked from a community "Join my trip" post for this trip and date: its
+    // author is the referrer (whatever the app sent), and the post counts the join.
+    const fromPost = communityPostId
+      ? await joinTrip.postForBooking(communityPostId, { tripId: trip._id, checkIn: start, userId: req.user._id })
+      : null;
+    const referrerId = fromPost ? fromPost.user : referredBy;
     // A referral counts only if it names a real, different user.
     const referrer =
-      referredBy && mongoose.isValidObjectId(referredBy) && String(referredBy) !== String(req.user._id)
-        ? await User.exists({ _id: referredBy })
+      referrerId && mongoose.isValidObjectId(referrerId) && String(referrerId) !== String(req.user._id)
+        ? await User.exists({ _id: referrerId })
         : null;
 
     // Trips priced by room sharing must name one of their options, so the
@@ -106,6 +123,7 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
       status: payFlow ? 'pending' : 'confirmed',
       holdExpiresAt: payFlow ? new Date(Date.now() + HOLD_SEC * 1000) : undefined,
       referredBy: referrer ? referrer._id : undefined,
+      communityPost: fromPost ? fromPost._id : undefined,
       rewards: {
         tape: tapeReward(price.baseAmount),
         referral: referrer ? referralReward(price.baseAmount) : 0,

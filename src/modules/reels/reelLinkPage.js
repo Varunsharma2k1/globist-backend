@@ -34,7 +34,9 @@ router.get('/:id', rateLimit({ name: 'reel-link-page', max: 60, windowSec: 600 }
     });
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return unavailable();
-    const reel = await Reel.findOne({ _id: req.params.id, ...PLAYABLE }).select('caption location').lean();
+    const reel = await Reel.findOne({ _id: req.params.id, ...PLAYABLE })
+      .select('caption location')
+      .lean();
     if (!reel) return unavailable();
     const place = reel.location || 'a trip';
     return sendLinkPage(res, {

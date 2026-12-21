@@ -5,6 +5,7 @@ const seedDatabase = require('./seed');
 const { ensureDemoAccounts } = require('./demoAccounts');
 const { ensureHubContent } = require('../modules/regionHub/hubContent');
 const { ensureDailyContent } = require('../modules/daily/daily.content');
+const { ensureStarterPosts } = require('../modules/communities/communities.starter');
 const { syncAllAgencyRatings } = require('../modules/reviews/ratings.service');
 const logger = require('../infra/logger');
 
@@ -23,6 +24,9 @@ async function bootstrapData() {
   await ensureHubContent();
   // Starter facts + questions (insert-only: admin edits are never overwritten).
   await ensureDailyContent();
+  // Communities' first posts, every environment (insert-only: votes,
+  // comments and moderation on them are never overwritten).
+  await ensureStarterPosts();
   // Ratings shown anywhere come only from real travellers (no seeded numbers).
   await syncAllAgencyRatings().catch((err) => logger.warn('[ratings] sync failed', { err: err.message }));
 }

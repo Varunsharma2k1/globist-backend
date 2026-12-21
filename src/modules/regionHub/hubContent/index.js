@@ -48,7 +48,8 @@ const backfillReels = () =>
   Reel.updateMany(
     // insertMany fills the schema default ('') without running the save hook.
     { locationKey: { $in: [null, ''] }, location: { $nin: [null, ''] } },
-    [{ $set: { locationKey: { $toLower: { $trim: { input: { $ifNull: ['$location', ''] } } } } } }]
+    [{ $set: { locationKey: { $toLower: { $trim: { input: { $ifNull: ['$location', ''] } } } } } }],
+    { updatePipeline: true } // Mongoose 9: a list of stages must be allowed explicitly
   );
 
 async function ensureHubContent() {
