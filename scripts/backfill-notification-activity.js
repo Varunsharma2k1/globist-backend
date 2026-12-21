@@ -22,7 +22,9 @@ const missing = { $or: [{ lastActivityAt: { $exists: false } }, { lastActivityAt
   console.log(`${count} notification(s) without lastActivityAt`);
   if (!dry && count) {
     // Pipeline update: set it from the row's own createdAt, in one command.
-    const res = await Notification.updateMany(missing, [{ $set: { lastActivityAt: '$createdAt' } }]);
+    const res = await Notification.updateMany(missing, [{ $set: { lastActivityAt: '$createdAt' } }], {
+      updatePipeline: true,
+    });
     console.log(`updated ${res.modifiedCount}`);
   }
   console.log(dry ? 'Dry run: nothing changed.' : 'Done.');

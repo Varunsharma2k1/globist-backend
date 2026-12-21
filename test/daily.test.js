@@ -15,11 +15,14 @@ const { ensureDailyContent } = require('../src/modules/daily/daily.content');
 const { contentDay, previousDay } = require('../src/modules/daily/day');
 const { parseDaily } = require('../src/modules/daily/ai/dailyParse');
 const User = require('../src/modules/users/user.model');
+const { QuestionVote } = require('../src/modules/daily/daily.models');
 
 let server;
 let base;
 before(async () => {
   await connectDB();
+  // The "one vote per account" rule is a unique index: build it before the tests.
+  await QuestionVote.syncIndexes();
   await ensureDailyContent();
   await ensureDailyContent(); // idempotent
   server = app.listen(0);

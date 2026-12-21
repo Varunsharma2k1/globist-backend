@@ -62,11 +62,11 @@ const userSchema = new mongoose.Schema(
 );
 
 // Hash password before save
-userSchema.pre('save', async function (next) {
-  if (!this.password || !this.isModified('password')) return next();
+// (async, no next(): Mongoose 9 waits for the returned promise.)
+userSchema.pre('save', async function () {
+  if (!this.password || !this.isModified('password')) return;
   const salt = await bcrypt.genSalt(env.auth.bcryptRounds);
   this.password = await bcrypt.hash(this.password, salt);
-  next();
 });
 
 // Compare password

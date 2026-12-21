@@ -151,7 +151,8 @@ async function vote(planId, pollId, userId, optionId) {
         },
       },
     ],
-    { new: true }
+    // Mongoose 9: a list of stages must be allowed explicitly; return the updated poll.
+    { returnDocument: 'after', updatePipeline: true }
   ).lean();
   if (!fresh) throw new HttpError(409, 'This vote has ended');
 

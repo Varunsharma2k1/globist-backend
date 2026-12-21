@@ -126,7 +126,10 @@ test('inbox chat list: pages by latest activity, old app builds still get one li
   assert.equal(pages, 3);
   noRepeats(all);
   const times = all.map((c) => new Date(c.updatedAt).getTime());
-  assert.deepEqual(times, [...times].sort((a, b) => b - a)); // newest activity first
+  assert.deepEqual(
+    times,
+    [...times].sort((a, b) => b - a)
+  ); // newest activity first
 
   // No limit/cursor (older app builds): everything at once, nextCursor null.
   const old = await call('/chat/conversations', me.token);
@@ -195,7 +198,9 @@ test('community posts (newest first) and a post’s comments (oldest first) page
   const first = await call(`/communities/posts/${post._id}?paged=1`);
   assert.equal(first.data.comments.length, 30);
   assert.ok(first.data.commentsNextCursor);
-  const rest = await call(`/communities/posts/${post._id}/comments?after=${encodeURIComponent(first.data.commentsNextCursor)}`);
+  const rest = await call(
+    `/communities/posts/${post._id}/comments?after=${encodeURIComponent(first.data.commentsNextCursor)}`
+  );
   assert.equal(rest.data.comments.length, 1);
   assert.equal(rest.data.nextCursor, null);
   noRepeats([...first.data.comments, ...rest.data.comments]);

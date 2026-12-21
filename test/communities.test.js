@@ -874,7 +874,11 @@ test('report proofs: ?limit gives the latest few and says if there are more', as
   assert.equal(few.tapes[0].location, 'Hampi', 'latest first');
 
   const all = (await get('')).data;
-  assert.deepEqual(all.tapes.map((t) => t.location), ['Hampi', 'Ooty', 'Munnar', 'Varkala', 'Gokarna'], 'each place once');
+  assert.deepEqual(
+    all.tapes.map((t) => t.location),
+    ['Hampi', 'Ooty', 'Munnar', 'Varkala', 'Gokarna'],
+    'each place once'
+  );
   assert.equal(all.hasMore, false);
 });
 
@@ -955,7 +959,10 @@ test('joinable trips: your booked trips first, then trips for a searched place',
     [trip.date, trip.later],
     'upcoming dates only, soonest first, sold out left out'
   );
-  assert.ok((await get('Tabo, Himachal Pradesh')).data.trips.some((t) => t._id === trip.tripId), 'by region too');
+  assert.ok(
+    (await get('Tabo, Himachal Pradesh')).data.trips.some((t) => t._id === trip.tripId),
+    'by region too'
+  );
   assert.equal((await get('Goa')).data.trips.length, 0);
 
   assert.equal((await book(user, trip, trip.later)).status, 201);

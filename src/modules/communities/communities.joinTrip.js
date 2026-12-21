@@ -89,7 +89,10 @@ function shapeTrip(trip, dates) {
  */
 async function joinableTrips(userId, { place } = {}) {
   const now = new Date();
-  const bookings = await Booking.find({ user: userId, status: 'confirmed', checkIn: { $gt: now } }, 'trip checkIn checkOut')
+  const bookings = await Booking.find(
+    { user: userId, status: 'confirmed', checkIn: { $gt: now } },
+    'trip checkIn checkOut'
+  )
     .sort({ checkIn: 1 })
     .limit(MAX_TRIPS)
     .populate({ path: 'trip', select: TRIP_FIELDS, populate: { path: 'region', select: 'name' } })
@@ -98,7 +101,9 @@ async function joinableTrips(userId, { place } = {}) {
     .filter((b) => b.trip && isPublicTrip(b.trip))
     .map((b) => shapeTrip(b.trip, [{ date: day(b.checkIn), endDate: day(b.checkOut), seatsLeft: null }]));
 
-  const text = String(place || '').trim().slice(0, 100);
+  const text = String(place || '')
+    .trim()
+    .slice(0, 100);
   if (!text) return { booked, trips: [] };
 
   // "Manali, Himachal Pradesh" → trips listing Manali, or named after it…
@@ -142,13 +147,15 @@ async function checkJoinTrip(body = {}) {
   if (!mongoose.isValidObjectId(b.trip)) {
     throw new HttpError(400, 'Pick a TripTape trip for "Join my trip"', 'TRIP_REQUIRED');
   }
-  const trip = await Trip.findById(b.trip, TRIP_FIELDS).populate('region', 'name').populate('agency', 'owner isVerified').lean();
+  const trip = await Trip.findById(b.trip, TRIP_FIELDS)
+    .populate('region', 'name')
+    .populate('agency', 'owner isVerified')
+    .lean();
   if (!trip || !isPublicTrip(trip) || !trip.agency || !isPublicAgency(trip.agency)) {
     throw new HttpError(400, 'This trip isn’t taking bookings right now', 'TRIP_NOT_BOOKABLE');
   }
   const picked = upcomingDates(trip).find((d) => d.date === String(b.date || '').slice(0, 10));
   if (!picked) throw new HttpError(400, 'Pick one of the trip’s upcoming dates', 'BAD_DATE');
-
 
   const startDate = new Date(`${picked.date}T00:00:00.000Z`);
   return {

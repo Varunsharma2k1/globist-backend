@@ -106,7 +106,8 @@ router.put(
   asyncHandler(async (req, res) => {
     if (env.features.storage || env.isProd) throw new HttpError(404, 'Not found');
     const key = decodeURIComponent(req.params[0]);
-    if (!/^(reels|avatars|trips|posts)\/[a-f0-9]{24}\/[a-f0-9]{24}\.\w+$/.test(key)) throw new HttpError(400, 'Bad key');
+    if (!/^(reels|avatars|trips|posts)\/[a-f0-9]{24}\/[a-f0-9]{24}\.\w+$/.test(key))
+      throw new HttpError(400, 'Bad key');
     if (Number(req.headers['content-length'] || 0) > MAX_BYTES) throw new HttpError(413, 'File too large');
     const file = storage.localPath(req.params.bucket, key);
     await fs.promises.mkdir(path.dirname(file), { recursive: true });
