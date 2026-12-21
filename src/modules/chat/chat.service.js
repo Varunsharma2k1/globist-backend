@@ -14,6 +14,8 @@ const User = require('../users/user.model');
 const Agency = require('../trips/agency.model');
 const Reel = require('../reels/reel.model');
 const notifications = require('../notifications/notifications.service');
+const { cache } = require('../../infra/redis');
+const env = require('../../config/env');
 
 let io = null;
 const setIO = (instance) => {
@@ -169,22 +171,62 @@ async function resolveRecipient({ userId, agencyId }) {
     if (!isId(agencyId)) throw httpError(404, 'Agency not found');
     const agency = await Agency.findById(agencyId);
     if (!agency) throw httpError(404, 'Agency not found');
-    if (!agency.owner || !(await User.exists({ _id: agency.owner }))) {
-      const owner = await User.create({
-        name: agency.name,
-        role: 'agency',
-        password: new mongoose.Types.ObjectId().toString(),
-        isVerified: agency.isVerified,
-      });
-      agency.owner = owner._id;
-      await agency.save();
+    if (agency.owner && (await User.exists({ _id: agency.owner }))) {
+      return { recipientId: agency.owner, agencyId: agency._id };
     }
-    return { recipientId: agency.owner, agencyId: agency._id };
+    // No owner yet. Two people may message this agency at the same moment,
+    // so claim it atomically: we only set the owner if it's still the one we
+    // saw (missing, or a deleted account). Whoever loses deletes their spare
+    // account and uses the winner's.
+    const owner = await User.create({
+      name: agency.name,
+      role: 'agency',
+      password: new mongoose.Types.ObjectId().toString(),
+      isVerified: agency.isVerified,
+    });
+    const claimed = await Agency.findOneAndUpdate(
+      { _id: agency._id, owner: agency.owner || null }, // null also matches "field missing"
+      { $set: { owner: owner._id } },
+      { new: true }
+    );
+    if (claimed) return { recipientId: owner._id, agencyId: agency._id };
+    await User.deleteOne({ _id: owner._id });
+    const winner = await Agency.findById(agency._id).select('owner').lean();
+    return { recipientId: winner.owner, agencyId: agency._id };
   }
   if (!isId(userId) || !(await User.exists({ _id: userId }))) {
     throw httpError(404, 'User not found');
   }
   return { recipientId: userId, agencyId: null };
+}
+
+/**
+ * Stops one user flooding chats. Called by the two "send one message" paths
+ * (socket and REST); not by tape sharing, which has its own recipient cap.
+ * Fixed window: at most RATE_LIMIT_CHAT_MAX messages per RATE_LIMIT_CHAT_WINDOW_SEC.
+ */
+async function checkSendRate(userId) {
+  const { chatMax, chatWindowSec } = env.rateLimit;
+  const window = Math.floor(Date.now() / 1000 / chatWindowSec);
+  let count;
+  try {
+    count = await cache.incr(`rl:chat-send:${userId}:${window}`, 1, chatWindowSec + 1);
+  } catch {
+    return; // the counter's store is down: let the message through rather than block chat
+  }
+  if (count > chatMax) throw httpError(429, "You're sending messages too fast. Wait a few seconds.");
+}
+
+/**
+ * Everyone `userId` has a 1:1 chat with (not group chats). Presence
+ * ("online") is shared only with these people.
+ */
+async function directContactIds(userId) {
+  const ids = await Conversation.distinct('participants', {
+    participants: userId,
+    kind: { $ne: 'group' }, // older chats have no `kind`: $ne matches them too
+  });
+  return ids.map(String).filter((id) => id !== String(userId));
 }
 
 async function findOrCreateConversation(meId, target) {
@@ -391,6 +433,8 @@ module.exports = {
   disconnectSession,
   emitToUser,
   getConversationFor,
+  checkSendRate,
+  directContactIds,
   listConversations,
   listConversationsPage,
   findOrCreateConversation,

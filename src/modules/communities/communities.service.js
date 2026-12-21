@@ -47,7 +47,7 @@ async function votesFor(viewerId, postIds) {
  * (from shared/presence, so it scales with it).
  */
 async function memberStats() {
-  const ids = presence.onlineUserIds().filter((id) => mongoose.isValidObjectId(id));
+  const ids = (await presence.onlineUserIds()).filter((id) => mongoose.isValidObjectId(id));
   const [all, live] = await Promise.all([
     CommunityMember.aggregate([{ $group: { _id: '$community', n: { $sum: 1 } } }]),
     ids.length

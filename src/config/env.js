@@ -130,6 +130,9 @@ const env = {
     windowSec: num('RATE_LIMIT_WINDOW_SEC', 60),
     max: num('RATE_LIMIT_MAX', 300),
     authMax: num('RATE_LIMIT_AUTH_MAX', 20),
+    // Chat: messages one user may send per window (socket + REST together).
+    chatMax: num('RATE_LIMIT_CHAT_MAX', 30),
+    chatWindowSec: num('RATE_LIMIT_CHAT_WINDOW_SEC', 10),
   },
   // Region Hub page cache (public payload, one copy for everyone). 30 s – 1 h.
   // Group trip plans. PUBLIC_BASE_URL = this API's public origin, used for

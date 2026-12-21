@@ -67,6 +67,7 @@ router.get(
 router.post(
   '/conversations/:id/messages',
   wrap(async (req, res) => {
+    await chat.checkSendRate(req.user._id);
     const { message } = await chat.sendMessage(req.params.id, req.user._id, req.body);
     res.status(201).json({ message });
   })
