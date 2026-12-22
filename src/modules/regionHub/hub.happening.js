@@ -11,22 +11,12 @@ const crypto = require('crypto');
 const { remember } = require('../../infra/redis');
 const { HubItem, Spot } = require('./hub.models');
 const { STATE_BY_REGION_KEY, isLive } = require('./states');
+const { tagFor, dayKey, inIndia } = require('./hub.when');
 const SPOT_PHOTOS = require('./hubContent/spotPhotos');
 
 const TTL = 300; // 5 min, like the hub
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-
-// Calendar day/month in India (the app's audience), not the server's zone.
-const inIndia = (d) => new Date(d.getTime() + 330 * 60000);
-const dayKey = (d) => inIndia(d).toISOString().slice(0, 10);
-const shortDate = (d) => `${MONTHS[inIndia(d).getUTCMonth()]} ${inIndia(d).getUTCDate()}`;
-
-function tagFor(i, now) {
-  if (i.source === 'news') return i.reportedAt && dayKey(i.reportedAt) === dayKey(now) ? 'LIVE · TODAY' : 'LIVE';
-  if (i.startsAt && i.startsAt > now) return `FROM ${shortDate(i.startsAt)}`;
-  if (i.endsAt) return `TILL ${shortDate(i.endsAt)}`;
-  return 'THIS SEASON';
-}
+// The list page's filter chips: All, Events, Weather, Roads.
+const LIST_KINDS = new Set(['event', 'weather', 'road']);
 
 const shuffleKey = (seed, s) =>
   crypto
@@ -66,19 +56,28 @@ async function computeAll(now = new Date()) {
   const spots = places.length ? await Spot.find({ key: { $in: places } }, 'key name').lean() : [];
   const spotName = new Map(spots.map((s) => [s.key, s.name]));
 
-  return rank(picked, now).map((i) => ({
+  return rank(picked, now).map((i) => toCard(i, spotName, now));
+}
+
+/**
+ * One item as a card (Home strip, the list page, "More in <state>" on an
+ * item's page). `spotName`: spot key -> name, for the "Place, State" line.
+ */
+function toCard(i, spotName, now = new Date()) {
+  return {
     id: i.slug,
     kind: i.kind,
     title: i.title,
     meta: i.meta || '',
     place: spotName.get(i.place) || '',
+    placeKey: i.place || '', // the app has bundled photos for some spots
     state: STATE_BY_REGION_KEY.get(i.region)?.name || '',
     regionKey: i.region,
     tag: tagFor(i, now),
     coverUrl: SPOT_PHOTOS[i.place]?.[0] || '',
     startsAt: i.startsAt || null,
     endsAt: i.endsAt || null,
-  }));
+  };
 }
 
 const allHappening = () => remember('hub:v1:happening:all', TTL, () => computeAll());
@@ -96,12 +95,16 @@ async function happeningForHome(max = 8) {
   return out;
 }
 
-/** Paginated full list: offset cursor over the cached ranking. */
-async function happeningPage({ cursor = 0, limit = 20 } = {}) {
-  const all = await allHappening();
+/**
+ * Paginated full list: offset cursor over the cached ranking. `kind`
+ * ('event' | 'weather' | 'road') keeps only that kind.
+ */
+async function happeningPage({ cursor = 0, limit = 20, kind = null } = {}) {
+  let all = await allHappening();
+  if (kind) all = all.filter((item) => item.kind === kind);
   const items = all.slice(cursor, cursor + limit);
   const next = cursor + items.length;
   return { items, nextCursor: next < all.length ? String(next) : null, total: all.length };
 }
 
-module.exports = { happeningForHome, happeningPage, computeAll, tagFor };
+module.exports = { happeningForHome, happeningPage, computeAll, toCard, tagFor, LIST_KINDS };
