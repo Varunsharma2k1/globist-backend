@@ -94,6 +94,7 @@ test('the flush recounts likes from the Like rows, so a wrong live count heals',
   const id = (await feedIds())[0];
   await counters.bump(id, 'likes', 5); // pretend Redis drifted: 1 real like, shows 6
   assert.equal((await inFeed(id)).likes, 6);
+  await counters.recountSoon([id]); // it was recounted a moment ago; pretend an hour has passed
   await flushCounters();
   assert.equal((await Reel.findById(id).lean()).likes, 1);
   assert.equal((await inFeed(id)).likes, 1);

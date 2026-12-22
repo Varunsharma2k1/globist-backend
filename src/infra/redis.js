@@ -26,8 +26,37 @@ function getRedis() {
       commandTimeout: 2000,
     });
     client.on('error', (err) => logger.warn('redis error', { err: err.message }));
+    defineScripts(client);
   }
   return client;
+}
+
+/**
+ * Small Lua scripts, added as extra commands on the client. Redis runs a
+ * script as ONE step (nothing else runs in between), so a check and a write
+ * can't be split by another server's command, and it costs one round trip.
+ * ioredis sends each script once and then refers to it by its hash.
+ */
+function defineScripts(r) {
+  // INCRBY, and set the TTL only if the key has none yet. Doing it in two
+  // separate commands could leave a counter with no TTL forever (if the
+  // second one fails), and Redis is set to never evict keys.
+  r.defineCommand('incrbyWithTtl', {
+    numberOfKeys: 1,
+    lua: `local n = redis.call('INCRBY', KEYS[1], ARGV[1])
+if redis.call('TTL', KEYS[1]) == -1 then redis.call('EXPIRE', KEYS[1], ARGV[2]) end
+return n`,
+  });
+  // HINCRBY only if the hash already exists, renewing its TTL. Returns nil
+  // (null in JS) for a missing hash, which is left missing: a counter hash
+  // must start from the saved counts, never from a lone field.
+  r.defineCommand('hincrbyIfExists', {
+    numberOfKeys: 1,
+    lua: `if redis.call('EXISTS', KEYS[1]) == 0 then return false end
+local n = redis.call('HINCRBY', KEYS[1], ARGV[1], ARGV[2])
+redis.call('EXPIRE', KEYS[1], ARGV[3])
+return n`,
+  });
 }
 
 /** BullMQ needs its own connections with maxRetriesPerRequest: null. */
@@ -86,12 +115,12 @@ const cache = {
     mem.set(key, { v: JSON.stringify(value), exp: Date.now() + ttlSec * 1000 });
     return true;
   },
+  /** Add `by` to a counter. `ttlSec` is set when the counter is created (later calls keep it). */
   async incr(key, by = 1, ttlSec) {
     const r = getRedis();
     if (r) {
-      const n = await r.incrby(key, by);
-      if (ttlSec && n === by) await r.expire(key, ttlSec);
-      return n;
+      if (!ttlSec) return r.incrby(key, by);
+      return Number(await r.incrbyWithTtl(key, by, ttlSec)); // one atomic step, see defineScripts
     }
     const n = (Number(memGet(key)) || 0) + by;
     const prev = mem.get(key);
@@ -166,6 +195,16 @@ function memExpire(key, ttlSec) {
 }
 
 Object.assign(cache, {
+  /** SET NX EX for many keys in one round trip: true for each key that was set (was free). */
+  async setNxMany(keys, ttlSec) {
+    if (!keys.length) return [];
+    const r = getRedis();
+    if (!r) return Promise.all(keys.map((k) => cache.setNx(k, 1, ttlSec)));
+    const p = r.pipeline();
+    keys.forEach((k) => p.set(k, '1', 'EX', ttlSec, 'NX'));
+    return (await run(p)).map((res) => res === 'OK');
+  },
+
   // ── Many string keys at once ──
   async getMany(keys) {
     if (!keys.length) return [];
@@ -268,6 +307,28 @@ Object.assign(cache, {
     if (ttlSec) p.expire(key, ttlSec);
     await run(p);
   },
+  /**
+   * For each [key, field, by]: add `by` to that field of the hash, but ONLY
+   * if the hash already exists (a missing one stays missing), renewing its
+   * TTL. All in one round trip. Returns the new values, null where the hash
+   * was missing.
+   */
+  async hashIncrExisting(items, ttlSec) {
+    if (!items.length) return [];
+    const r = getRedis();
+    if (!r) {
+      return items.map(([key, field, by]) => {
+        const h = memGet(key);
+        if (!h?.fields) return null;
+        h.fields[field] = (Number(h.fields[field]) || 0) + by;
+        memExpire(key, ttlSec);
+        return h.fields[field];
+      });
+    }
+    const p = r.pipeline();
+    for (const [key, field, by] of items) p.hincrbyIfExists(key, field, by, ttlSec);
+    return (await run(p)).map((n) => (n == null ? null : Number(n)));
+  },
   /** Add `by` to one field; returns the new value. Also renews the TTL. */
   async hashIncr(key, field, by, ttlSec) {
     const r = getRedis();
@@ -310,7 +371,16 @@ Object.assign(cache, {
  * The cache is only a speed-up, so if Redis is down or slow the request
  * still works: a failed read is treated as a miss (compute from the DB) and
  * a failed write is just logged.
+ *
+ * One compute at a time per key (per server). When a popular key expires,
+ * hundreds of requests can miss it in the same instant, and each would run
+ * the same database query (a "cache stampede"). Instead, the first one runs
+ * `compute` and the others wait for its answer. Each waiter gets its own
+ * JSON copy, exactly what a cache hit would have given it, so no caller can
+ * change another caller's object.
  */
+const computing = new Map(); // key -> Promise of the value being computed in this process
+
 async function remember(key, ttlSec, compute) {
   let hit = null;
   try {
@@ -320,15 +390,23 @@ async function remember(key, ttlSec, compute) {
   }
   if (hit != null) return hit;
 
-  const value = await compute();
-  if (value != null) {
-    try {
-      await cache.set(key, value, ttlSec);
-    } catch (err) {
-      logger.warn('cache write failed', { key, err: err.message });
-    }
+  if (computing.has(key)) {
+    const value = await computing.get(key);
+    return value == null ? value : JSON.parse(JSON.stringify(value));
   }
-  return value;
+  const job = (async () => {
+    const value = await compute();
+    if (value != null) {
+      try {
+        await cache.set(key, value, ttlSec);
+      } catch (err) {
+        logger.warn('cache write failed', { key, err: err.message });
+      }
+    }
+    return value;
+  })().finally(() => computing.delete(key));
+  computing.set(key, job);
+  return job;
 }
 
 /**

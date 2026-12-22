@@ -24,10 +24,14 @@
  *      newest 1000 reels, or the moment the index is being refilled. These
  *      pages are cached whole for 60 s.
  * Either way, live counts and `likedByMe` (per person) are added last.
+ *
+ * Availability over consistency: each extra (counts, likedByMe, a missing
+ * card) is left out rather than failing the page when its store is down.
  */
 const mongoose = require('mongoose');
 const logger = require('../../infra/logger');
 const { remember } = require('../../infra/redis');
+const { READ_REPLICA } = require('../../infra/mongo');
 const Reel = require('../reels/reel.model');
 const { PLAYABLE } = require('../reels/reels.service');
 const { likedAmong } = require('../reels/engagement.service');
@@ -104,7 +108,7 @@ function afterCursor(cursor) {
   };
 }
 
-/** One page straight from Mongo (uses the {status, createdAt, _id} index). */
+/** One page straight from Mongo (uses the {status, createdAt, _id} index; read from a replica). */
 async function loadPage({ cursor, limit, agencyId }) {
   const filter = { ...PLAYABLE, ...afterCursor(cursor) };
   if (agencyId) filter.agency = agencyId;
@@ -115,6 +119,7 @@ async function loadPage({ cursor, limit, agencyId }) {
     .populate('agency', 'name location startingPrice rating imageType')
     .sort({ createdAt: -1, _id: -1 })
     .limit(limit + 1) // one extra row tells us whether another page exists
+    .read(READ_REPLICA)
     .lean();
 
   const hasMore = rows.length > limit;
@@ -129,7 +134,12 @@ async function loadPage({ cursor, limit, agencyId }) {
 async function withLiveCounts(reels) {
   if (!reels.length) return reels;
   try {
-    const counts = await counters.read(reels.map((r) => r._id));
+    // mongoFallback: false: if Redis is down, keep the counts the reels
+    // already carry instead of asking Mongo for the same numbers again.
+    const counts = await counters.read(
+      reels.map((r) => r._id),
+      { mongoFallback: false }
+    );
     return reels.map((r) => ({ ...r, ...counts.get(String(r._id)) }));
   } catch (err) {
     logger.warn('feed: live counts unavailable', { err: err.message });
@@ -173,13 +183,34 @@ async function getFeedPage({ cursor: rawCursor, limit: rawLimit, agency, userId 
 
   let reels = await withLiveCounts(page.reels);
   if (userId && reels.length) {
-    const liked = await likedAmong(
-      userId,
-      reels.map((r) => r._id)
-    );
-    reels = reels.map((r) => ({ ...r, likedByMe: liked.has(String(r._id)) }));
+    try {
+      const liked = await likedAmong(
+        userId,
+        reels.map((r) => r._id)
+      );
+      reels = reels.map((r) => ({ ...r, likedByMe: liked.has(String(r._id)) }));
+    } catch (err) {
+      // Hearts are a nice-to-have: the app also keeps its own list of liked
+      // tapes, so serve the page without `likedByMe` rather than failing it.
+      logger.warn('feed: likedByMe unavailable', { err: err.message });
+    }
   }
   return { ...page, reels };
+}
+
+/**
+ * One playable tape shaped like a feed item (GET /api/reels/:id, for Home's
+ * "Tape of the day" and shared links): its cached card plus live counts.
+ * A shared tape can be opened by many people at once, so this costs no
+ * Mongo query once the card is cached. null if it isn't playable.
+ */
+async function getReel(id) {
+  const key = String(id).toLowerCase();
+  const { cards } = await reelCards.getCards([key]);
+  const card = cards.get(key);
+  if (!card) return null;
+  const [reel] = await withLiveCounts([card]);
+  return reel;
 }
 
 // ── Keeping Redis in step with Mongo ──────────────────────────
@@ -208,4 +239,4 @@ async function onReelsRemoved(reels) {
   }
 }
 
-module.exports = { getFeedPage, onReelReady, onReelsRemoved, parseCursor, clampLimit, MAX_LIMIT };
+module.exports = { getFeedPage, getReel, onReelReady, onReelsRemoved, parseCursor, clampLimit, MAX_LIMIT };

@@ -14,6 +14,7 @@ const { pipeline } = require('stream/promises');
 const env = require('../../config/env');
 const storage = require('../../infra/storage');
 const logger = require('../../infra/logger');
+const { enqueue, QUEUES } = require('../../infra/queue');
 const Reel = require('../reels/reel.model');
 const feed = require('../feed/feed.service');
 
@@ -339,7 +340,51 @@ async function processTranscodeJob({ data }) {
   }
 }
 
+// ── Queueing, and recovering lost jobs ────────────────────────────────
+// Each reel's transcode job has a fixed id. BullMQ ignores a job whose id
+// is already queued, running, or kept as done/failed, so queueing the same
+// reel twice never encodes it twice at once.
+const jobIdFor = (reelId) => `transcode-${reelId}`; // BullMQ ids can't contain ":"
+
+/** Queue the transcode of a just-posted reel. */
+function queueTranscode(reel) {
+  return enqueue(
+    QUEUES.TRANSCODE,
+    'transcode',
+    { reelId: String(reel._id), key: reel.rawKey },
+    { jobId: jobIdFor(reel._id) }
+  );
+}
+
+const STUCK_AFTER_MS = 15 * 60 * 1000; // a normal transcode takes a few minutes
+const LOOK_BACK_MS = 24 * 60 * 60 * 1000; // older ones are left to scripts/retranscode.js
+
+/**
+ * Worker (each minute): reels stuck in 'processing' because their job was
+ * lost, e.g. Redis restarted and emptied the queue (it keeps no copy on the
+ * free plan). Queue them again. A reel whose job is merely waiting in a long
+ * queue is untouched: its job id is still taken, so BullMQ skips the add.
+ * Only with Redis: without it, jobs run inside the API and can't be checked.
+ * @returns {Promise<number>} how many were queued again
+ */
+async function requeueStuck() {
+  if (!env.features.redis) return 0;
+  const now = Date.now();
+  const stuck = await Reel.find({
+    status: 'processing',
+    createdAt: { $lt: new Date(now - STUCK_AFTER_MS), $gt: new Date(now - LOOK_BACK_MS) },
+    rawKey: { $type: 'string' },
+  })
+    .select('_id rawKey')
+    .limit(50)
+    .lean();
+  for (const reel of stuck) await queueTranscode(reel);
+  return stuck.length;
+}
+
 module.exports = {
   processTranscodeJob,
+  queueTranscode,
+  requeueStuck,
   _internal: { probe, videoFilter, outputSize, audioArgs, RENDITIONS, X264, hasZscale },
 };

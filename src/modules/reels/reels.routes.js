@@ -226,18 +226,13 @@ router.get('/agency/:agencyId', async (req, res, next) => {
 });
 
 // GET /api/reels/:id: one playable tape, shaped like a feed item (Home's
-// "Tape of the day" opens the viewer by id).
+// "Tape of the day" and shared links open the viewer by id). Served from
+// the cached card plus live counts (see feed.getReel), never private fields.
 router.get(
   '/:id',
   asyncHandler(async (req, res) => {
     if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(404).json({ message: 'Tape not found' });
-    const reel = await Reel.findOne({
-      _id: req.params.id,
-      status: { $in: ['ready', null] },
-      mediaUrl: { $nin: [null, ''] },
-    })
-      .populate('user', 'name explorerTier stats avatar')
-      .populate('agency', 'name location startingPrice rating imageType');
+    const reel = await feed.getReel(req.params.id);
     if (!reel) return res.status(404).json({ message: 'Tape not found' });
     res.set('Cache-Control', 'public, max-age=60');
     return res.json(reel);

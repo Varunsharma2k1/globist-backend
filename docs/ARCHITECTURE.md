@@ -106,16 +106,22 @@ Each module can be built by a different person at the same time. Fill in the own
   | `reel:card:v1:{id}` | caption, video URLs, creator, agency (1 h TTL, no counts) | `reels/reelCards.js` |
   | `reel:cnt:v1:{id}` | live `likes`, `comments`, `views` (hash) | `reels/counters.js` |
 
-  A warm page costs 0 Mongo queries for a guest. A signed-in user adds one `$in` on `Like` for `likedByMe`.
+  A warm page costs 0 Mongo queries for a guest. A signed-in user adds one `$in` on `Like` for `likedByMe` (read from a replica).
+- **Hot key:** each API server keeps a 1 s in-memory copy of index reads, so the first pages (the same for everyone) are read from Redis about once a second per server, not once per request. A tape posted through that server clears the copy at once; other servers show it within a second.
 - **Falls back to Mongo** (index `{status, createdAt, _id}`, pages cached 60 s) for an agency's feed, pages older than the newest `FEED_INDEX_SIZE` reels, or while the index is being refilled.
+- **Fail open (availability over consistency):** `likedByMe` is left out if its query fails (the app keeps its own liked list); if Mongo is down, cached cards are still served (a page may be shorter). `remember()` runs one compute per key per server at a time, so an expired popular key causes one database query per server, not one per request.
+- **Replica reads:** busy lists (feed fallback pages, `likedByMe`, comments, profile and agency grids, trending, stats) use `.read(READ_REPLICA)` (`infra/mongo.js`): they go to a secondary when one is up, spreading the load and staying readable during a primary failover. Card fills stay on the primary, so a just-ready reel is never mistaken for a deleted one.
+- **One tape:** `GET /api/reels/:id` (Tape of the day, shared links) is served from the cached card plus live counts.
 - **Keeping it in step:**
   - The transcode job and the create route call `feed.onReelReady`. Account deletion and the cleanup script call `feed.onReelsRemoved`.
   - Every 10 min the index is refilled from Mongo, which repairs anything a hook missed.
   - If the feed finds a reel gone from Mongo, it drops it from the index.
 - **Counts:** likes, comments and views go to Redis, never `$inc` on the reel document. The worker's flush runs every 60 s and writes them to Mongo.
-  - It recounts likes and comments from the `Like`/`Comment` rows, so a drifted count heals itself.
-  - Views exist only in Redis until flushed, so a Redis restart can lose up to a minute of views.
-  - **Fail open:** if Redis is down, `counters.read()` serves the reel's Mongo counts and `counters.bump()` falls back to `$inc` on the reel, so a like never fails because of the counter. The next flush recounts from the rows. Dropped view batches are only logged.
+  - A like is one Redis round trip: a Lua script adds 1 only if the tape's hash exists (`hincrbyIfExists`, `infra/redis.js`), sent together with "mark dirty". A missing hash is first filled from Mongo (`HSETNX`), never created from a single field.
+  - The flush recounts likes and comments from the `Like`/`Comment` rows at most once an hour per tape (a tape with millions of likes is a big count); in between it saves Redis's numbers. The live hash is corrected by the difference, so likes landing meanwhile survive. If a flush fails, its tapes go back in the dirty set.
+  - Views exist only in Redis until flushed, so a Redis restart can lose up to a minute of views. A batch counts at most 5 views per tape; ids with no tape create no Redis keys.
+  - **Fail open:** if Redis is down, `counters.read()` serves the reel's Mongo counts and `counters.bump()` falls back to `$inc` on the reel, so a like never fails because of the counter. The next recount fixes any drift. Dropped view batches are only logged.
+  - The like and comment routes find the tape's owner from its cached card, so a like costs no Mongo read for the tape.
   - A repeat like reports at least 1 (the person has liked it), even if a concurrent bump hasn't landed yet.
   - **App** (`features/reels/likeSync.js`): the heart and count change instantly. Taps within 400 ms merge into one request (like → unlike sends nothing), there's one request per tape at a time carrying the latest choice, and network/5xx failures retry at 2 s, 5 s, 15 s, 30 s, 60 s and on app foreground. The like is undone only on a 4xx or after ~2 min.
 - **App:** a feed that fits in one page loops as before. A longer one loads the next page 3 reels before the end.
@@ -124,14 +130,16 @@ Each module can be built by a different person at the same time. Fill in the own
 - **Speed to do:** media is served from the `r2.dev` URL, which Cloudflare never caches (~0.7 s to first byte, rate-limited). Put a custom domain on the R2 media bucket and point the media base URL at it.
 - **All reels changes with diagrams** (watching, posting, likes, comments, and the proposed For You order): [`docs/reels-recommendation.html`](reels-recommendation.html).
 - **Views:** a tape on screen for 3 s is queued and sent in batches every 10 s to `POST /api/engagement/batch`.
-- **Tests:** `npm test` runs on the in-memory fallback. CI also runs `test/feed*.test.js` on a real Valkey via `TEST_REDIS_URL`.
+- **Home map numbers** (`GET /api/reels/stats`): the worker recounts them every 5 min (`refreshTapeStats`), so no request waits on the full count.
+- **Tests:** `npm test` runs on the in-memory fallback. CI also runs `test/feed*.test.js` on a real Valkey via `TEST_REDIS_URL` (`test/reelsScale.test.js` runs on it too when given the same variable).
 
 **B · Upload a reel**:
 1. `POST /api/media/upload-url` returns a presigned R2 PUT.
 2. The app PUTs the bytes straight to that URL.
-3. `POST /api/media/reels` creates the reel as `processing`.
+3. `POST /api/media/reels` creates the reel as `processing`. Safe to retry: one uploaded file makes at most one tape (unique index on `rawKey`), so a retry after a lost reply returns the same tape (200). The app retries this step with the same key (`api/media.js`).
 4. The `transcode` job runs FFmpeg. It makes one 1080p MP4 (the file the app plays: the short side scaled to 1080, never upscaled, H.264 CRF 20 capped at 8 Mbit/s, ≤ 30 fps, HDR tone-mapped to SDR), HLS at 240/480/720/1080p, and a full-size first-frame thumbnail. Without FFmpeg (local dev) it passes the original through and logs a warning. The reel is then `ready`.
 5. The app polls `GET /api/media/reels/:id/status` until it is ready.
+   - Each transcode job has the id `transcode-<reelId>`. Every minute the worker re-queues reels still `processing` after 15 min (and under a day old), e.g. after a Redis restart emptied the queue (`requeueStuck`). A job that is only waiting keeps its id, so BullMQ skips the duplicate.
 6. **App side** (`features/postReel/uploadQueue.js`, `components/UploadProgressBanner.js`): tapping Post goes straight back to Home. The upload runs in a small store outside any screen, and a banner at the top shows the thumbnail and "Posting… N%" (bytes sent / total), then "Finishing up…" while transcoding, then "Your tape is posted!". On failure it shows Retry and ✕. Tapes are queued: one uploads at a time, up to 5 wait. The same progress shows as a status-bar notification (`postReel/uploadNotification.js`, expo-notifications, local only so it works in Expo Go): one notification with a fixed id updated in place, throttled to 1 update/s and 5 % steps (Android drops apps that post more than ~5/s), on a quiet LOW-importance channel; a failed one says "Tap to try again" and the tap retries. The queue lives in memory, so closing the app mid-upload loses it.
 
 The old `POST /api/reels/upload` (multer) still works until the app moves over.
