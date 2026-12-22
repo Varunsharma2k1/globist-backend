@@ -18,7 +18,7 @@ const { trendingSpots, rankPackages } = require('./hub.trending');
 const { isLive } = require('./states');
 const hubNews = require('./hubNews/newsTrigger');
 const env = require('../../config/env');
-const SPOT_PHOTOS = require('./hubContent/spotPhotos');
+const { photoForItem } = require('./hubContent/photos');
 
 const DAY = 86400000;
 const TTL = () => env.hub.cacheTtlSec;
@@ -28,7 +28,7 @@ const cacheKey = (...parts) => `catalog:v1:hub:${parts.join(':')}`;
 const monthInIndia = (now = new Date()) =>
   Number(new Intl.DateTimeFormat('en-IN', { month: 'numeric', timeZone: 'Asia/Kolkata' }).format(now));
 
-// An event tied to a spot shows that spot's photo (the app falls back to the state's).
+// Photo: the item's own, else its spot's (hubContent/photos.js).
 const shapeItem = (i) => ({
   slug: i.slug,
   kind: i.kind,
@@ -36,8 +36,8 @@ const shapeItem = (i) => ({
   meta: i.meta,
   body: i.body,
   place: i.place || null,
-  imageUrl: SPOT_PHOTOS[i.place]?.[0] || '',
-  imageCredit: SPOT_PHOTOS[i.place]?.[1] || '',
+  imageUrl: photoForItem(i).url,
+  imageCredit: photoForItem(i).credit,
   source: i.sourceUrl ? { url: i.sourceUrl, name: i.sourceName } : null,
   reportedAt: i.reportedAt || null,
 });

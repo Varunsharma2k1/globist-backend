@@ -12,7 +12,7 @@ const { remember } = require('../../infra/redis');
 const { HubItem, Spot } = require('./hub.models');
 const { STATE_BY_REGION_KEY, isLive } = require('./states');
 const { tagFor, dayKey, inIndia } = require('./hub.when');
-const SPOT_PHOTOS = require('./hubContent/spotPhotos');
+const { photoForItem } = require('./hubContent/photos');
 
 const TTL = 300; // 5 min, like the hub
 // The list page's filter chips: All, Events, Weather, Roads.
@@ -74,7 +74,7 @@ function toCard(i, spotName, now = new Date()) {
     state: STATE_BY_REGION_KEY.get(i.region)?.name || '',
     regionKey: i.region,
     tag: tagFor(i, now),
-    coverUrl: SPOT_PHOTOS[i.place]?.[0] || '',
+    coverUrl: photoForItem(i).url,
     startsAt: i.startsAt || null,
     endsAt: i.endsAt || null,
   };

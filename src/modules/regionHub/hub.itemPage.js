@@ -12,7 +12,7 @@ const { HubItem, Spot } = require('./hub.models');
 const { cacheKey, TTL } = require('./hub.service');
 const { tagFor, whenLabel, isSeasonal } = require('./hub.when');
 const { STATE_BY_REGION_KEY } = require('./states');
-const SPOT_PHOTOS = require('./hubContent/spotPhotos');
+const { photoForItem } = require('./hubContent/photos');
 
 const SLUG = /^[a-z0-9-]{1,80}$/;
 const GONE = 'This item isn’t available anymore';
@@ -25,7 +25,7 @@ async function computeItemPage(slug, now = new Date()) {
   let spot = null;
   if (item.place) spot = await Spot.findOne({ key: item.place, region: item.region }, 'key name').lean();
 
-  const photo = SPOT_PHOTOS[item.place] || [];
+  const photo = photoForItem(item);
   let source = null;
   if (item.sourceUrl) source = { url: item.sourceUrl, name: item.sourceName || '' };
 
@@ -40,8 +40,8 @@ async function computeItemPage(slug, now = new Date()) {
       tag: tagFor(item, now),
       when: whenLabel(item),
       seasonal: isSeasonal(item), // dates vary year to year: the app says so
-      coverUrl: photo[0] || '',
-      imageCredit: photo[1] || '',
+      coverUrl: photo.url,
+      imageCredit: photo.credit,
       source,
       reportedAt: item.reportedAt || null,
     },

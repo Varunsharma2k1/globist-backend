@@ -63,7 +63,13 @@ const verifiedProfile = async (token, extra = {}) => {
   return { name: 'Peak Co', location: 'Manali', gstin: GSTIN, phone, ...extra };
 };
 const PROFILE = { name: 'Peak Co', location: 'Manali', phone: '9876543210', gstin: GSTIN };
-const TRIP = { name: 'Hampta Pass Trek', pricePerPerson: 12000, duration: 5, difficulty: 'moderate' };
+const TRIP = {
+  name: 'Hampta Pass Trek',
+  pricePerPerson: 12000,
+  duration: 5,
+  difficulty: 'moderate',
+  itinerary: [{ title: 'Manali to Chika' }],
+};
 
 test('only agency accounts can use the portal', async () => {
   const traveller = await newUser('traveler');
@@ -114,7 +120,17 @@ test('agency signs up, drafts trips, goes live once verified', async () => {
 
   // We verify it; now it can publish.
   await Agency.updateOne({ _id: agencyId }, { isVerified: true });
+  // No itinerary, no publishing: travellers always get a day-by-day plan.
+  const noPlan = { ...TRIP, name: 'No Plan Trek', itinerary: [] };
+  assert.equal((await call('POST', '/agency/trips', { ...noPlan, status: 'live' }, owner.token)).status, 400);
+  const draft = (await call('POST', '/agency/trips', noPlan, owner.token)).data;
+  assert.equal(draft.status, 'draft'); // a draft can wait for its itinerary
+  assert.equal((await call('PATCH', `/agency/trips/${draft._id}`, { status: 'live' }, owner.token)).status, 400);
+  await call('PATCH', `/agency/trips/${draft._id}`, { status: 'paused' }, owner.token); // keep it off the agency page
+
   assert.equal((await call('PATCH', `/agency/trips/${trip._id}`, { status: 'live' }, owner.token)).status, 200);
+  // A live trip can't have all its days removed either.
+  assert.equal((await call('PATCH', `/agency/trips/${trip._id}`, { itinerary: [] }, owner.token)).status, 400);
   const page = (await call('GET', `/agencies/${agencyId}`)).data;
   assert.equal(page.trips.length, 1);
   assert.equal(page.agency.startingPrice, 12000);
@@ -311,6 +327,7 @@ test('seats count down on booking, sell out, and come back on cancel', async () 
         name: 'Seat Test Trek',
         duration: 3,
         pricePerPerson: 5000,
+        itinerary: [{ title: 'Day one' }],
         status: 'live',
         departures: [
           { start: '2027-05-01', end: '2027-05-03', seatsLeft: 3 },
