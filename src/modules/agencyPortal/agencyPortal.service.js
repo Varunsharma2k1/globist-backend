@@ -126,9 +126,24 @@ function assertCanGoLive(agency, status) {
   }
 }
 
+/**
+ * Travellers always see a day-by-day plan: a trip can't be live without
+ * one. Drafts can be saved with an empty itinerary and finished later.
+ */
+function assertHasItinerary(status, itinerary) {
+  if (status === 'live' && !itinerary?.length) {
+    throw new HttpError(
+      400,
+      'Add a day-by-day itinerary (at least Day 1) before publishing. Save it as a draft for now.',
+      'ITINERARY_REQUIRED'
+    );
+  }
+}
+
 async function createTrip(user, fields, status = 'draft') {
   const agency = await requireMyAgency(user);
   assertCanGoLive(agency, status);
+  assertHasItinerary(status, fields.itinerary);
   const count = await Trip.countDocuments({ agency: agency._id });
   if (count >= 100) throw new HttpError(409, 'You’ve reached the limit of 100 trips', 'TRIP_LIMIT');
   const trip = await Trip.create({ ...fields, agency: agency._id, status });
@@ -144,6 +159,9 @@ async function updateTrip(user, tripId, fields, status) {
     trip.status = status;
   }
   trip.set(fields);
+  // Checked after the edit: covers publishing a draft, and clearing every
+  // day from a trip that's already live.
+  assertHasItinerary(trip.status || 'live', trip.itinerary);
   await trip.save();
   await refreshStartingPrice(agency._id);
   await catalog.clear();
