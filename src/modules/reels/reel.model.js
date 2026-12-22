@@ -59,5 +59,8 @@ reelSchema.index({ status: 1, createdAt: -1, _id: -1 });
 reelSchema.index({ user: 1, createdAt: -1 });
 reelSchema.index({ agency: 1, createdAt: -1 });
 reelSchema.index({ status: 1, likes: -1 });
+// One tape per uploaded file: a retried "post" finds the tape it already
+// made (see POST /api/media/reels). Only reels with a rawKey are indexed.
+reelSchema.index({ rawKey: 1 }, { unique: true, partialFilterExpression: { rawKey: { $type: 'string' } } });
 
 module.exports = mongoose.model('Reel', reelSchema);

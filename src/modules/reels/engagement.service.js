@@ -10,14 +10,27 @@ const Like = require('./like.model');
 const Comment = require('./comment.model');
 const CommentLike = require('./commentLike.model');
 const counters = require('./counters');
+const reelCards = require('./reelCards');
 const notifications = require('../notifications/notifications.service');
 const { groupEvent } = require('../notifications/grouped');
+const { READ_REPLICA } = require('../../infra/mongo');
 
 const PUBLIC_USER = 'name avatar username';
 
+/**
+ * { _id, user } of a tape, or a 404. Runs on every like and comment, so it
+ * first looks at the tape's cached card (reelCards.js: almost always cached,
+ * since the feed just showed it), which saves a database read per tap.
+ * Falls back to Mongo for anything without a card (e.g. still processing).
+ */
 async function reelOrThrow(reelId) {
   if (typeof reelId !== 'string' || !mongoose.isValidObjectId(reelId)) throw new HttpError(400, 'Invalid tape');
-  const reel = await Reel.findById(reelId).select('user').lean();
+  const id = reelId.toLowerCase();
+  const { cards } = await reelCards.getCards([id]).catch(() => ({ cards: new Map() }));
+  const ownerId = cards.get(id)?.user?._id;
+  if (ownerId) return { _id: id, user: ownerId };
+
+  const reel = await Reel.findById(id).select('user').lean();
   if (!reel) throw new HttpError(404, 'Tape not found');
   return reel;
 }
@@ -49,7 +62,7 @@ async function unlike(user, reelId) {
   const { deletedCount } = await Like.deleteOne({ user: user._id, reel: reel._id });
   const likes = deletedCount
     ? await counters.bump(reel._id, 'likes', -1)
-    : (await counters.read([reel._id])).get(String(reel._id)).likes;
+    : (await counters.read([reel._id])).get(String(reel._id))?.likes || 0;
   return { liked: false, likes };
 }
 
@@ -69,6 +82,7 @@ async function likedAmong(userId, reelIds) {
   if (!userId || !reelIds.length) return new Set();
   const rows = await Like.find({ user: userId, reel: { $in: reelIds } })
     .select('reel')
+    .read(READ_REPLICA) // a like from a moment ago may be missing; the app keeps its own
     .lean();
   return new Set(rows.map((r) => String(r.reel)));
 }
@@ -86,6 +100,7 @@ async function withLikedByMe(comments, viewerId) {
   if (!viewerId || !comments.length) return comments.map((c) => ({ ...c, likedByMe: false }));
   const rows = await CommentLike.find({ user: viewerId, comment: { $in: comments.map((c) => c._id) } })
     .select('comment')
+    .read(READ_REPLICA)
     .lean();
   const liked = new Set(rows.map((r) => String(r.comment)));
   return comments.map((c) => ({ ...c, likedByMe: liked.has(String(c._id)) }));
@@ -100,10 +115,12 @@ async function listComments(reelId, { before, limit } = {}, viewerId = null) {
   const filter = { reel: reelId, parent: null }; // parent: null also matches comments saved before replies existed
   const cursor = parseCursor(before);
   if (cursor) Object.assign(filter, olderThan(cursor));
+  // From a replica: the app shows your own new comment at once by itself.
   const comments = await Comment.find(filter)
     .sort({ createdAt: -1, _id: -1 })
     .limit(pageSize(limit, 30))
     .populate('user', PUBLIC_USER)
+    .read(READ_REPLICA)
     .lean();
   return withLikedByMe(comments, viewerId);
 }
@@ -118,6 +135,7 @@ async function listReplies(commentId, { after, limit } = {}, viewerId = null) {
     .sort({ createdAt: 1, _id: 1 })
     .limit(pageSize(limit, 20))
     .populate('user', PUBLIC_USER)
+    .read(READ_REPLICA)
     .lean();
   return withLikedByMe(replies, viewerId);
 }

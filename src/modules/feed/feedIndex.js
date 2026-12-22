@@ -20,10 +20,18 @@
  *    ADDS, so it can't race with a reel being added at the same moment.
  *  - Only the newest `env.feed.indexSize` (1000) reels are kept. Pages older
  *    than that come from Mongo (see feed.service.js).
+ *
+ * A one-second copy in each server's memory: the first pages are the same
+ * for everyone, so at high traffic thousands of requests a second would all
+ * read this ONE Redis key (a "hot key": one Redis server takes it all, and
+ * adding servers doesn't help). With the copy, each API server reads a page
+ * from Redis about once a second. A tape posted through this server clears
+ * the copy at once; other servers show it within a second.
  */
 const env = require('../../config/env');
 const logger = require('../../infra/logger');
 const { cache } = require('../../infra/redis');
+const { READ_REPLICA } = require('../../infra/mongo');
 const Reel = require('../reels/reel.model');
 const { PLAYABLE } = require('../reels/reels.service');
 
@@ -32,6 +40,19 @@ const BUILT_KEY = 'feed:index:v1:filled'; // exists while the index is fresh
 const LOCK_KEY = 'feed:index:v1:lock'; // one server refills at a time
 const REFILL_EVERY_SEC = 600;
 const size = () => env.feed.indexSize;
+
+// The in-memory copy: "<cursor entry>|<count>" → { at, value }.
+const LOCAL_MS = 1000;
+const LOCAL_MAX = 1000; // different cursors kept at once; past that, start over
+const local = new Map();
+function localGet(key) {
+  const hit = local.get(key);
+  return hit && Date.now() - hit.at < LOCAL_MS ? hit.value : null;
+}
+function localSet(key, value) {
+  if (local.size >= LOCAL_MAX) local.clear();
+  local.set(key, { at: Date.now(), value });
+}
 
 /** Reel (or {createdAt, _id}) → index entry. */
 function entryFor(reel) {
@@ -57,7 +78,13 @@ const isPlayable = (reel) => (reel.status == null || reel.status === 'ready') &&
 
 /** Add the newest playable reels from Mongo (one indexed query, IDs only). */
 async function refill() {
-  const rows = await Reel.find(PLAYABLE).select('_id createdAt').sort({ createdAt: -1, _id: -1 }).limit(size()).lean();
+  // A replica is fine: refill only ever adds, and new reels are added by `add`.
+  const rows = await Reel.find(PLAYABLE)
+    .select('_id createdAt')
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(size())
+    .read(READ_REPLICA)
+    .lean();
   await cache.listAdd(KEY, rows.map(entryFor));
   await cache.listKeepLargest(KEY, size());
   await cache.set(BUILT_KEY, rows.length, REFILL_EVERY_SEC);
@@ -88,17 +115,22 @@ async function ensureFresh() {
  *   may exist in Mongo.
  */
 async function page(cursor, count) {
+  const below = cursor ? entryForCursor(cursor) : null;
+  const localKey = `${below || 'top'}|${count}`;
+  const copy = localGet(localKey);
+  if (copy) return copy;
+
   if (!(await ensureFresh())) return null;
-  const [raw, total] = await Promise.all([
-    cache.listBelow(KEY, cursor ? entryForCursor(cursor) : null, count),
-    cache.listSize(KEY),
-  ]);
-  return { entries: raw.map(parseEntry), mayHaveOlder: total >= size() };
+  const [raw, total] = await Promise.all([cache.listBelow(KEY, below, count), cache.listSize(KEY)]);
+  const result = { entries: raw.map(parseEntry), mayHaveOlder: total >= size() };
+  localSet(localKey, result);
+  return result;
 }
 
 /** A reel just became playable: show it in the feed now. */
 async function add(reel) {
   if (!isPlayable(reel)) return;
+  local.clear();
   await cache.listAdd(KEY, [entryFor(reel)]);
   await cache.listKeepLargest(KEY, size());
 }
@@ -106,6 +138,7 @@ async function add(reel) {
 /** Reels deleted or no longer playable. Accepts reels or {_id, createdAt}. */
 async function remove(reels) {
   if (!reels.length) return;
+  local.clear();
   await cache.listRemove(KEY, reels.map(entryFor));
 }
 

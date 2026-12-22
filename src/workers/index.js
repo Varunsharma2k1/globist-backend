@@ -11,7 +11,8 @@ const env = require('../config/env');
 const logger = require('../infra/logger');
 const redis = require('../infra/redis');
 const { QUEUES, registerWorker, enqueue, schedule } = require('../infra/queue');
-const { processTranscodeJob } = require('../modules/media/transcode.job');
+const { processTranscodeJob, requeueStuck } = require('../modules/media/transcode.job');
+const { refreshTapeStats } = require('../modules/reels/reels.service');
 const { processNotifyJob } = require('../modules/notifications/notifications.service');
 const { processGroupJob } = require('../modules/notifications/grouped');
 const { flushCounters } = require('../modules/engagement/engagement.service');
@@ -33,6 +34,11 @@ async function processEventJob({ name, data }) {
 }
 
 async function processCountersJob() {
+  // Reels housekeeping. Each logs its own failure so it can't stop the rest.
+  const requeued = await requeueStuck().catch((e) => logger.warn('requeue stuck reels failed', { err: e.message }));
+  if (requeued) logger.info('re-queued stuck reels', { requeued });
+  await refreshTapeStats().catch((e) => logger.warn('tape stats refresh failed', { err: e.message }));
+
   const flushed = await flushCounters();
   const expired = await payments.expireStaleHolds();
   const completed = await bookings.completeFinishedTrips();

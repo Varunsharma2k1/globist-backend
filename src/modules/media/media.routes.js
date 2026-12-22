@@ -17,8 +17,8 @@ const { auth } = require('../../shared/middleware/auth');
 const rateLimit = require('../../shared/middleware/rateLimit');
 const { asyncHandler, HttpError } = require('../../shared/http');
 const storage = require('../../infra/storage');
-const { enqueue, QUEUES } = require('../../infra/queue');
 const Reel = require('../reels/reel.model');
+const { queueTranscode } = require('./transcode.job');
 const { resolveAffiliation } = require('../reels/reels.service');
 const places = require('../places/places.service');
 
@@ -116,33 +116,53 @@ router.put(
   })
 );
 
+// POST /api/media/reels { key, caption, … } -> the new reel, status 'processing'.
+//
+// Safe to retry: one upload makes at most one tape. If the app's request
+// timed out after the server had saved the tape (bad signal), the app sends
+// the same key again and gets the SAME tape back (200) instead of a
+// duplicate post and a second transcode. A unique index on rawKey makes this
+// hold even when two copies of the request arrive at the same moment.
 router.post(
   '/reels',
   auth,
+  rateLimit({ name: 'post-reel', max: 20 }),
   asyncHandler(async (req, res) => {
     // agencyId / isAffiliate from the client are ignored: tagging comes only from a verified booking.
     const { key, caption, tags, location, bookingId, imageType, musicTitle, muted } = req.body || {};
-    if (!key || !key.startsWith(`reels/${req.user._id}/`)) throw new HttpError(400, 'Invalid upload key');
+    if (typeof key !== 'string' || !key.startsWith(`reels/${req.user._id}/`))
+      throw new HttpError(400, 'Invalid upload key');
+
+    const already = await Reel.findOne({ rawKey: key, user: req.user._id });
+    if (already) return res.status(200).json(already);
+
     if (!(await storage.exists({ key, bucket: 'raw' })))
       throw new HttpError(400, 'Upload not found — PUT the file first');
     const affiliation = await resolveAffiliation(req.user, bookingId);
 
-    const reel = await Reel.create({
-      user: req.user._id,
-      ...affiliation,
-      caption: typeof caption === 'string' ? caption.slice(0, 2200) : '',
-      tags: Array.isArray(tags) ? tags.filter((t) => typeof t === 'string').slice(0, 30) : [],
-      location: typeof location === 'string' ? location.slice(0, 200) : '',
-      imageType: imageType || 'mountain',
-      musicTitle: musicTitle || '',
-      muted: muted === true, // "Sound off" on Post Tape: the transcoder removes the audio
-      creatorHandle: `@${req.user.name.toLowerCase().replace(/\s+/g, '_')}`,
-      creatorTier: req.user.explorerTier || 'bronze',
-      status: 'processing',
-      rawKey: key,
-    });
+    let reel;
+    try {
+      reel = await Reel.create({
+        user: req.user._id,
+        ...affiliation,
+        caption: typeof caption === 'string' ? caption.slice(0, 2200) : '',
+        tags: Array.isArray(tags) ? tags.filter((t) => typeof t === 'string').slice(0, 30) : [],
+        location: typeof location === 'string' ? location.slice(0, 200) : '',
+        imageType: imageType || 'mountain',
+        musicTitle: musicTitle || '',
+        muted: muted === true, // "Sound off" on Post Tape: the transcoder removes the audio
+        creatorHandle: `@${req.user.name.toLowerCase().replace(/\s+/g, '_')}`,
+        creatorTier: req.user.explorerTier || 'bronze',
+        status: 'processing',
+        rawKey: key,
+      });
+    } catch (err) {
+      // Two copies of the same retry raced each other: the other one won. Return its tape.
+      if (err.code !== 11000) throw err;
+      return res.status(200).json(await Reel.findOne({ rawKey: key, user: req.user._id }));
+    }
     places.warm(reel.location); // map pin for this location (background)
-    await enqueue(QUEUES.TRANSCODE, 'transcode', { reelId: String(reel._id), key });
+    await queueTranscode(reel);
     res.status(201).json(reel);
   })
 );

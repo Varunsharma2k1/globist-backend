@@ -231,12 +231,12 @@ test('fail open: with Redis down, likes still succeed and counts come from Mongo
   const id = String(reel._id);
 
   // Simulate a Redis outage: every counter command fails.
-  const saved = { hashGetMany: cache.hashGetMany, hashIncr: cache.hashIncr };
+  const saved = { hashGetMany: cache.hashGetMany, hashIncrExisting: cache.hashIncrExisting };
   const down = async () => {
     throw new Error('Redis down (simulated)');
   };
   cache.hashGetMany = down;
-  cache.hashIncr = down;
+  cache.hashIncrExisting = down;
   try {
     const res = await call('PUT', `/reels/${id}/like`, null, fan.token);
     assert.equal(res.status, 200, 'the like is not lost because Redis is down');

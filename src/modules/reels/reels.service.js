@@ -12,7 +12,11 @@ const { HttpError } = require('../../shared/http');
 const Reel = require('./reel.model');
 const Booking = require('../booking/booking.model');
 const { tripFinished } = require('../booking/booking.service');
-const { remember } = require('../../infra/redis');
+const { remember, cache } = require('../../infra/redis');
+const { READ_REPLICA } = require('../../infra/mongo');
+
+// Never sent to the app: the private upload key, the tagged booking, old likes array.
+const PRIVATE_FIELDS = '-rawKey -booking -likedBy';
 
 /**
  * @param {Object} user  req.user
@@ -61,9 +65,12 @@ function agencyReels(agencyId, { limit = 30 } = {}) {
     status: { $in: ['ready', null] },
     mediaUrl: { $nin: [null, ''] },
   })
+    .select(PRIVATE_FIELDS)
     .populate('user', 'name explorerTier avatar')
     .sort({ createdAt: -1 })
-    .limit(limit);
+    .limit(limit)
+    .read(READ_REPLICA)
+    .lean();
 }
 
 // A tape "counts" once it's playable: finished processing and has a video.
@@ -74,20 +81,37 @@ const PLAYABLE = { status: { $in: ['ready', null] }, mediaUrl: { $nin: [null, ''
  *   tapes = playable tapes
  *   spots = distinct tagged locations among them ("Manali" ×10 = 1 spot),
  *           compared case/space-insensitively.
- * Cached 5 min (Redis, or in-memory without it) so Home stays cheap.
+ *
+ * Counting them reads every tape, which gets slow as the app grows, so no
+ * request ever waits for it: the worker recounts every 5 minutes
+ * (refreshTapeStats) and requests read the saved numbers. A request only
+ * counts by itself if nothing is saved yet (first start, Redis emptied).
  */
+const STATS_KEY = 'reels:stats:v1';
+const STATS_TTL_SEC = 900; // a safety net: the worker replaces it every 5 minutes
+const STATS_REFRESH_SEC = 300;
+
+async function countTapeStats() {
+  const [tapes, spotsAgg] = await Promise.all([
+    Reel.countDocuments(PLAYABLE).read(READ_REPLICA),
+    Reel.aggregate([
+      { $match: { ...PLAYABLE, location: { $nin: [null, ''] } } },
+      { $group: { _id: { $toLower: { $trim: { input: '$location' } } } } },
+      { $count: 'spots' },
+    ]).read(READ_REPLICA),
+  ]);
+  return { tapes, spots: spotsAgg[0]?.spots || 0 };
+}
+
 function tapeStats() {
-  return remember('reels:stats:v1', 300, async () => {
-    const [tapes, spotsAgg] = await Promise.all([
-      Reel.countDocuments(PLAYABLE),
-      Reel.aggregate([
-        { $match: { ...PLAYABLE, location: { $nin: [null, ''] } } },
-        { $group: { _id: { $toLower: { $trim: { input: '$location' } } } } },
-        { $count: 'spots' },
-      ]),
-    ]);
-    return { tapes, spots: spotsAgg[0]?.spots || 0 };
-  });
+  return remember(STATS_KEY, STATS_TTL_SEC, countTapeStats);
+}
+
+/** Worker (each minute): recount at most every 5 minutes, on one worker only. */
+async function refreshTapeStats() {
+  if (!(await cache.setNx(`${STATS_KEY}:refreshing`, 1, STATS_REFRESH_SEC))) return false;
+  await cache.set(STATS_KEY, await countTapeStats(), STATS_TTL_SEC);
+  return true;
 }
 
 /**
@@ -97,11 +121,12 @@ function tapeStats() {
 function trendingReels() {
   return remember('reels:trending:v1', 300, () =>
     Reel.find(PLAYABLE)
-      .select('-rawKey -booking -likedBy')
+      .select(PRIVATE_FIELDS)
       .populate('user', 'name explorerTier avatar')
       .populate('agency', 'name location startingPrice rating imageType')
       .sort({ likes: -1 })
       .limit(6)
+      .read(READ_REPLICA)
       .lean()
   );
 }
@@ -117,27 +142,30 @@ async function countByLocation() {
         count: { $sum: 1 },
       },
     },
-  ]);
+  ]).read(READ_REPLICA);
   return rows.map((r) => ({ key: r._id, name: r.name, count: r.count }));
 }
 
 /** A user's playable tapes for their public profile, without private fields. */
 function userReels(userId, { limit = 60 } = {}) {
   return Reel.find({ user: userId, ...PLAYABLE })
-    .select('-rawKey -booking -likedBy')
+    .select(PRIVATE_FIELDS)
     .populate('user', 'name explorerTier avatar')
     .populate('agency', 'name location isVerified')
     .sort({ createdAt: -1 })
     .limit(limit)
+    .read(READ_REPLICA)
     .lean();
 }
 
 module.exports = {
   PLAYABLE,
+  PRIVATE_FIELDS,
   trendingReels,
   userReels,
   resolveAffiliation,
   agencyReels,
   tapeStats,
+  refreshTapeStats,
   countByLocation,
 };

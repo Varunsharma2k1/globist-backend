@@ -11,15 +11,19 @@
  *
  * When a reel changes (finished processing, deleted), call invalidate([id]).
  * A creator's new name or avatar shows up on their cards within the hour.
+ *
+ * Availability first: if Redis is down, cards are read from Mongo; if Mongo
+ * is down, the cards already in Redis are still served (a feed page may
+ * come back a little shorter) instead of the whole page failing.
  */
+const logger = require('../../infra/logger');
 const { cache } = require('../../infra/redis');
 const Reel = require('./reel.model');
-const { PLAYABLE } = require('./reels.service');
+const { PLAYABLE, PRIVATE_FIELDS } = require('./reels.service');
 
 const keyFor = (id) => `reel:card:v1:${id}`;
 const TTL_SEC = 3600;
-// Never sent to the app: the private upload key, the tagged booking, old likes array.
-const HIDDEN_FIELDS = '-rawKey -booking -likedBy';
+const HIDDEN_FIELDS = PRIVATE_FIELDS; // never sent to the app (see reels.service.js)
 
 /**
  * @param {string[]} ids
@@ -31,7 +35,14 @@ async function getCards(ids) {
   const cards = new Map();
   if (!ids.length) return { cards, gone: [] };
 
-  const cached = await cache.getMany(ids.map(keyFor));
+  let cached;
+  try {
+    cached = await cache.getMany(ids.map(keyFor));
+  } catch (err) {
+    // Redis is down: treat every card as not cached and read them from Mongo.
+    logger.warn('reel cards: Redis unavailable, reading from Mongo', { err: err.message });
+    cached = ids.map(() => null);
+  }
   const missing = [];
   ids.forEach((id, i) => {
     if (cached[i]) cards.set(id, cached[i]);
@@ -39,18 +50,30 @@ async function getCards(ids) {
   });
   if (!missing.length) return { cards, gone: [] };
 
-  const rows = await Reel.find({ _id: { $in: missing }, ...PLAYABLE })
-    .select(HIDDEN_FIELDS)
-    .populate('user', 'name explorerTier stats avatar')
-    .populate('agency', 'name location startingPrice rating imageType')
-    .lean();
+  // From the primary, not a replica: a reel that JUST became playable must
+  // not look "gone" (that would drop it from the feed index).
+  let rows;
+  try {
+    rows = await Reel.find({ _id: { $in: missing }, ...PLAYABLE })
+      .select(HIDDEN_FIELDS)
+      .populate('user', 'name explorerTier stats avatar')
+      .populate('agency', 'name location startingPrice rating imageType')
+      .lean();
+  } catch (err) {
+    if (!cards.size) throw err; // nothing to show at all: let the caller decide
+    logger.warn('reel cards: Mongo unavailable, serving cached cards only', { missing: missing.length });
+    return { cards, gone: [] }; // unknown is not "gone": keep them in the index
+  }
   // Store via JSON so a fresh card looks exactly like a cached one (dates as strings).
   const fresh = rows.map((r) => JSON.parse(JSON.stringify(r)));
   fresh.forEach((r) => cards.set(String(r._id), r));
-  await cache.setMany(
-    fresh.map((r) => [keyFor(r._id), r]),
-    TTL_SEC
-  );
+  // Caching them is only a speed-up: if it fails, the next read tries again.
+  await cache
+    .setMany(
+      fresh.map((r) => [keyFor(r._id), r]),
+      TTL_SEC
+    )
+    .catch(() => {});
   const found = new Set(fresh.map((r) => String(r._id)));
   return { cards, gone: missing.filter((id) => !found.has(id)) };
 }
