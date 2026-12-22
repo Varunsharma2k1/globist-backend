@@ -1008,3 +1008,80 @@ test('booking from the post credits its author, counts the join, and opens messa
   const messages = await Message.find({ conversation: chat.data.conversation._id }).lean();
   assert.match(messages[0].text, /booked Spiti Circuit by Bike/);
 });
+
+// ── Feed order: New and Trending (communities.trending.js) ──
+
+const { trendingTime, ensureTrendingTimes } = require('../src/modules/communities/communities.trending');
+const HOUR_MS = 60 * 60 * 1000;
+
+test('trending time: posting time moved later by votes, a day per 10× the points', () => {
+  const postedAt = new Date('2026-12-01T10:00:00.000Z');
+  const hoursMoved = (score) => (trendingTime(score, postedAt).getTime() - postedAt.getTime()) / HOUR_MS;
+  assert.equal(hoursMoved(0), 0); // no votes: same place as in New
+  assert.equal(Math.round(hoursMoved(9)), 24); // 9 points: one day
+  assert.equal(Math.round(hoursMoved(99)), 48); // 99 points: two days
+  assert.equal(Math.round(hoursMoved(-9)), -24); // downvoted: acts older
+  assert.ok(hoursMoved(1) > 0 && hoursMoved(1) < hoursMoved(3)); // every point counts
+});
+
+test('New is newest first; Trending lifts an upvoted older post above a newer one', async () => {
+  const slug = 'monsoon-trails';
+  const [author, ...voters] = await members(slug, 4);
+  const older = await newPost(slug, author, 'Older post, 3 upvotes');
+  const newer = await newPost(slug, author, 'Newer post, no votes');
+  for (const v of voters) await call('PUT', `/communities/posts/${older._id}/vote`, { value: 1 }, v.token);
+
+  const feed = async (sort) =>
+    (await call('GET', `/communities/${slug}/posts?paged=1&limit=100&sort=${sort}`)).data.posts.map((p) => p._id);
+  const newFeed = await feed('new');
+  const trendingFeed = await feed('trending');
+
+  assert.ok(newFeed.indexOf(newer._id) < newFeed.indexOf(older._id), 'New: the newer post first');
+  assert.ok(trendingFeed.indexOf(older._id) < trendingFeed.indexOf(newer._id), 'Trending: 3 upvotes lift it');
+
+  // No sort (older app builds) is New.
+  assert.deepEqual(await feed(''), newFeed);
+});
+
+test('Trending pages through every post once, in the same order as one big page', async () => {
+  const slug = 'monsoon-trails';
+  const [author, voter] = await members(slug, 2);
+  for (let i = 0; i < 5; i++) {
+    const post = await newPost(slug, author, `Paging ${i}`);
+    if (i % 2) await call('PUT', `/communities/posts/${post._id}/vote`, { value: 1 }, voter.token);
+  }
+  const oneBigPage = (await call('GET', `/communities/${slug}/posts?paged=1&limit=100&sort=trending`)).data.posts;
+
+  const walked = [];
+  let cursor = null;
+  do {
+    const query = `paged=1&limit=3&sort=trending${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+    const { data } = await call('GET', `/communities/${slug}/posts?${query}`);
+    walked.push(...data.posts.map((p) => p._id));
+    cursor = data.nextCursor;
+  } while (cursor);
+
+  assert.deepEqual(
+    walked,
+    oneBigPage.map((p) => p._id)
+  );
+});
+
+test('posts saved without a trending time get one on server start', async () => {
+  const author = await newUser();
+  const createdAt = new Date(Date.now() - 5 * HOUR_MS);
+  // Straight into the collection, like a post saved before Trending existed.
+  const { insertedId } = await CommunityPost.collection.insertOne({
+    community: 'monsoon-trails',
+    user: new (require('mongoose').Types.ObjectId)(author.user._id),
+    title: 'From before Trending',
+    score: 9,
+    status: 'visible',
+    createdAt,
+  });
+
+  assert.ok((await ensureTrendingTimes()) >= 1);
+  const saved = await CommunityPost.findById(insertedId).lean();
+  assert.equal(saved.trendingAt.getTime(), trendingTime(9, createdAt).getTime());
+  assert.equal(await ensureTrendingTimes(), 0); // nothing left to fill in
+});

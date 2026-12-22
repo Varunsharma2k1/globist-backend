@@ -6,6 +6,7 @@ const { ensureDemoAccounts } = require('./demoAccounts');
 const { ensureHubContent } = require('../modules/regionHub/hubContent');
 const { ensureDailyContent } = require('../modules/daily/daily.content');
 const { ensureStarterPosts } = require('../modules/communities/communities.starter');
+const { ensureTrendingTimes } = require('../modules/communities/communities.trending');
 const { syncAllAgencyRatings } = require('../modules/reviews/ratings.service');
 const logger = require('../infra/logger');
 
@@ -27,6 +28,8 @@ async function bootstrapData() {
   // Communities' first posts, every environment (insert-only: votes,
   // comments and moderation on them are never overwritten).
   await ensureStarterPosts();
+  // Posts saved before the Trending feed existed get their trending time.
+  await ensureTrendingTimes();
   // Ratings shown anywhere come only from real travellers (no seeded numbers).
   await syncAllAgencyRatings().catch((err) => logger.warn('[ratings] sync failed', { err: err.message }));
 }
