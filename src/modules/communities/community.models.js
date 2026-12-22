@@ -91,6 +91,9 @@ const postSchema = new Schema(
 
     pinned: { type: Boolean, default: false }, // a moderator pinned it to the top of the feed
     score: { type: Number, default: 0 }, // baseScore + ups - downs, recounted on every vote
+    // Where the post sits in the Trending feed: its posting time, moved later
+    // by its votes (see communities.trending.js). Recounted with the score.
+    trendingAt: { type: Date, default: null },
     // Starter posts only (communities.starter.js): which one it is, and the
     // score it started with. Real votes are counted on top of baseScore.
     starterKey: { type: String },
@@ -100,7 +103,8 @@ const postSchema = new Schema(
   },
   { timestamps: true }
 );
-postSchema.index({ community: 1, createdAt: -1 });
+postSchema.index({ community: 1, createdAt: -1 }); // the New feed
+postSchema.index({ community: 1, trendingAt: -1 }); // the Trending feed
 postSchema.index({ community: 1, type: 1, createdAt: -1 }); // the feed filtered by type
 postSchema.index({ starterKey: 1 }, { unique: true, sparse: true }); // each starter post once
 

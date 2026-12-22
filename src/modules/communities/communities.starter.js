@@ -18,6 +18,7 @@ const User = require('../users/user.model');
 const { CommunityPost, CommunityComment } = require('./community.models');
 const { SLUGS } = require('./communities.catalog');
 const STARTER_POSTS = require('./starterPosts.data');
+const { trendingTime } = require('./communities.trending');
 const logger = require('../../infra/logger');
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -56,6 +57,7 @@ async function seedPost(row, authors) {
     return false;
   }
 
+  const createdAt = hoursAgo(row.hoursAgo); // as old as the post says it is
   let post;
   try {
     post = await CommunityPost.create({
@@ -69,7 +71,8 @@ async function seedPost(row, authors) {
       baseScore: row.score,
       score: row.score,
       commentCount: row.comments.length,
-      createdAt: hoursAgo(row.hoursAgo), // as old as the post says it is
+      createdAt,
+      trendingAt: trendingTime(row.score, createdAt), // see communities.trending.js
     });
   } catch (err) {
     if (isDuplicate(err)) return false; // already seeded (maybe by another server just now)

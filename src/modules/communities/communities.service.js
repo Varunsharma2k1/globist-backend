@@ -26,6 +26,7 @@ const trust = require('./communities.trust');
 const { checkPostPhotos } = require('./communities.photos');
 const joinTrip = require('./communities.joinTrip');
 const moderation = require('./communities.moderation');
+const { trendingTime } = require('./communities.trending');
 const chat = require('../chat/chat.service');
 const PUBLIC_USER = 'name username avatar role'; // role: for the "Operator" badge
 const LIMITS = { title: 200, body: 5000, comment: 1000 };
@@ -187,26 +188,41 @@ async function listPosts(slug, viewerId) {
 }
 
 /**
- * A community's posts, newest first, one page at a time.
- * Next page: `cursor` = the returned `nextCursor`.
+ * The two ways a feed can be ordered, and the post field each one sorts by
+ * (newest first). See communities.trending.js for how Trending works.
+ */
+const FEED_SORT_FIELDS = {
+  new: 'createdAt', // when it was posted
+  trending: 'trendingAt', // when it was posted, moved later by its votes
+};
+
+/**
+ * A community's posts, one page at a time.
+ *   sort  'new' (default: newest first) or 'trending' (see communities.trending.js)
+ * Next page: `cursor` = the returned `nextCursor`, with the same `sort`.
  * @returns {{ posts: Array, nextCursor: string|null }}
  */
-async function listPostsPage(slug, viewerId, { cursor, limit, type } = {}) {
+async function listPostsPage(slug, viewerId, { cursor, limit, type, sort } = {}) {
   assertSlug(slug);
+  // Unknown or missing sort → New, which is what older app builds expect.
+  let sortField = FEED_SORT_FIELDS.new;
+  if (sort === 'trending') sortField = FEED_SORT_FIELDS.trending;
+
   const filter = {
     community: slug,
     // $and: each of these may use $or, and two $or keys in one object would clash.
-    $and: [shownTo(viewerId), notExpired(), olderThan(parseCursor(cursor))],
+    $and: [shownTo(viewerId), notExpired(), olderThan(parseCursor(cursor), sortField)],
   };
   // ?type=buddy → only that kind. Older posts with no type count as questions.
   if (POST_TYPES.includes(type)) {
     filter.$and.push(type === 'question' ? { type: { $in: ['question', null] } } : { type });
   }
-  const query = CommunityPost.find(filter)
-    .sort({ createdAt: -1, _id: -1 }) // uses the { community, createdAt } index
-    .populate('user', PUBLIC_USER)
-    .lean();
-  const { rows, nextCursor } = await page(query, pageSize(limit, 20, 100));
+  // Sorted by the chosen field, then _id to break ties (the cursor needs
+  // both). Each sort has its own index: { community, createdAt } or
+  // { community, trendingAt }.
+  const order = { [sortField]: -1, _id: -1 };
+  const query = CommunityPost.find(filter).sort(order).populate('user', PUBLIC_USER).lean();
+  const { rows, nextCursor } = await page(query, pageSize(limit, 20, 100), sortField);
   const mine = await votesFor(
     viewerId,
     rows.map((p) => p._id)
@@ -307,6 +323,8 @@ async function createPost(user, slug, body = {}) {
   const text = cleanText(body.body, LIMITS.body, 'Post', false);
   const photos = await checkPostPhotos(body.photos, user._id); // last: it asks storage
 
+  // A new post has no votes yet, so its trending time is simply now.
+  const now = new Date();
   const post = await CommunityPost.create({
     community: slug,
     user: user._id,
@@ -314,6 +332,8 @@ async function createPost(user, slug, body = {}) {
     body: text,
     ...(photos.length ? { photos } : {}),
     ...fields,
+    createdAt: now,
+    trendingAt: trendingTime(0, now),
   });
   const full = await CommunityPost.findById(post._id).populate('user', PUBLIC_USER).lean();
   const [shaped] = await finishPosts(slug, [shape(full, new Map(), user._id)], user._id);
@@ -357,13 +377,13 @@ async function addComment(user, postId, text) {
 /**
  * value: 1, -1 or 0 (clear). The score is recounted from the vote rows
  * (ups minus downs, on top of a starter post's baseScore), so it is always
- * exact and repeats are harmless.
+ * exact and repeats are harmless. The post's place in Trending moves with it.
  */
 async function vote(user, postId, value) {
   assertId(postId);
   const v = Number(value);
   if (![1, -1, 0].includes(v)) throw new HttpError(400, 'Vote must be 1, -1 or 0');
-  const post = await CommunityPost.findOne({ _id: postId, ...IS_OPEN }, 'baseScore').lean();
+  const post = await CommunityPost.findOne({ _id: postId, ...IS_OPEN }, 'baseScore createdAt').lean();
   if (!post) throw new HttpError(404, 'Post not found');
 
   if (v === 0) await CommunityVote.deleteOne({ user: user._id, post: postId });
@@ -374,7 +394,8 @@ async function vote(user, postId, value) {
     { $group: { _id: null, score: { $sum: '$value' } } },
   ]);
   const score = (post.baseScore || 0) + (agg?.score || 0);
-  await CommunityPost.updateOne({ _id: postId }, { $set: { score } });
+  const trendingAt = trendingTime(score, post.createdAt);
+  await CommunityPost.updateOne({ _id: postId }, { $set: { score, trendingAt } });
   await hidePostIfNeeded(postId); // heavily downvoted → hidden for review
   return { score, userVote: v };
 }

@@ -190,7 +190,7 @@ Without `pay: true` the legacy instant-confirm flow still runs, so the current a
 | Chat messages | `GET /chat/conversations/:id/messages?before=` | `createdAt`, newest first | 30 |
 | Inbox chats | `GET /chat/conversations?cursor=&limit=` | `updatedAt` | 30 |
 | Notifications | `GET /notifications?paged=1&cursor=` | `lastActivityAt` | 30 |
-| Community posts | `GET /communities/:slug/posts?paged=1&cursor=` | `createdAt`, newest first | 20 |
+| Community posts | `GET /communities/:slug/posts?paged=1&sort=new\|trending&cursor=` | New: `createdAt` · Trending: `trendingAt` (posting time + vote boost, see `communities.trending.js`), newest first | 20 |
 | Post comments | `GET /communities/posts/:id/comments?after=` | `createdAt`, oldest first | 30 |
 
 - **Old app builds keep working:** without `paged=1` (or `cursor`/`limit` for chats) each endpoint answers in its old shape.

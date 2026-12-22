@@ -133,7 +133,9 @@ router.get(
 );
 
 // Posts
-// GET /:slug/posts?paged=1&cursor=&limit=20 → { posts, nextCursor }, newest first.
+// GET /:slug/posts?paged=1&sort=trending|new&cursor=&limit=20 → { posts, nextCursor }
+//   sort=new (the default): newest first. sort=trending: newest first, but each
+//   post's votes move it later (communities.trending.js).
 // Without `paged` (older app builds): the latest 100 as a plain array.
 router.get(
   '/:slug/posts',
