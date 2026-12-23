@@ -71,6 +71,16 @@ function coverStyles(body) {
 
 const clean = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 
+// What a business partner runs: trips (a travel agency), stays (hostels etc.) or both.
+const BUSINESS_KINDS = ['trips', 'stays'];
+function businessKinds(value) {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw bad('Business type must be a list');
+  const picked = [...new Set(value)].filter((k) => BUSINESS_KINDS.includes(k));
+  if (!picked.length) throw bad('Pick what you run: trips, stays or both');
+  return picked;
+}
+
 /** Agency business profile (create = all required fields present). */
 // GSTIN: 2-digit state, 10-char PAN, entity no., 'Z', checksum (mod-36).
 const GSTIN_RE = /^(0[1-9]|[1-3][0-9]|9[79])[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
@@ -88,18 +98,22 @@ function validGstin(g) {
 /** Agency business profile (create = all required fields present). Phone is checked by OTP in the route. */
 function agencyProfile(body = {}, { creating = false } = {}) {
   const phone = str(body.phone, 'Phone', { max: 20, required: creating });
-  let gstin = str(body.gstin, 'GSTIN', { max: 15, required: creating });
-  if (gstin !== undefined) {
+  // GSTIN is optional: many small partners are under the GST threshold.
+  // Identity and payouts are checked by PAN + bank KYC instead.
+  const kinds = businessKinds(body.kinds);
+  let gstin = str(body.gstin, 'GSTIN', { max: 15 });
+  if (gstin) {
     gstin = gstin.toUpperCase();
     if (!validGstin(gstin)) throw bad('Enter a valid 15-character GSTIN (check for typos)');
   }
   return clean({
-    name: str(body.name, 'Agency name', { min: 2, max: 80, required: creating }),
+    name: str(body.name, 'Business name', { min: 2, max: 80, required: creating }),
     description: str(body.description, 'About', { max: 1000 }),
     location: str(body.location, 'City', { min: 2, max: 120, required: creating }),
     phone,
     gstin,
     categories: list(body.categories, 'Categories', { maxItems: 6, maxLen: 30 })?.filter((c) => CATEGORIES.includes(c)),
+    kinds,
     ...coverStyles(body),
   });
 }
@@ -125,16 +139,16 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_PHOTOS = 10;
 
 /** Trip photos: only ones this account uploaded through /media/trip-photo-upload-url. */
-function photos(value, ownerId) {
+function photos(value, ownerId, what = 'trip') {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) throw bad('Photos must be a list');
-  if (value.length > MAX_PHOTOS) throw bad(`Up to ${MAX_PHOTOS} photos per trip`);
+  if (value.length > MAX_PHOTOS) throw bad(`Up to ${MAX_PHOTOS} photos per ${what}`);
   const prefix = storage.publicUrl(`trips/${ownerId}/`);
   const ok = /^[a-f0-9]{24}\.(jpg|png|webp)$/;
   const out = [...new Set(value)];
   out.forEach((url) => {
     if (typeof url !== 'string' || !url.startsWith(prefix) || !ok.test(url.slice(prefix.length)))
-      throw bad('Upload trip photos from the app');
+      throw bad('Upload photos from the app');
   });
   return out;
 }
@@ -316,4 +330,7 @@ module.exports = {
   TRIP_TAGS,
   MAX_PHOTOS,
   nextOpen,
+  BUSINESS_KINDS,
+  // Shared field checks (the stays module uses the same rules).
+  helpers: { bad, str, int, list, oneOf, clean, photos },
 };

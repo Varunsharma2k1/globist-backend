@@ -2,7 +2,7 @@ const express = require('express');
 const env = require('../../config/env');
 const router = express.Router();
 const Reel = require('./reel.model');
-const { resolveAffiliation, agencyReels, tapeStats, userReels, trendingReels } = require('./reels.service');
+const { resolveAffiliation, agencyReels, stayReels, tapeStats, userReels, trendingReels } = require('./reels.service');
 const feed = require('../feed/feed.service');
 const places = require('../places/places.service');
 const engagement = require('./engagement.service');
@@ -86,10 +86,11 @@ router.post('/', auth, async (req, res, next) => {
   if (env.isProd) return res.status(410).json({ message: 'Use /api/media/reels to post a tape' });
   try {
     // agencyId / isAffiliate from the client are ignored: tagging comes only from a verified booking.
-    const { caption, tags, location, bookingId, imageType, musicTitle, mediaUrl, muted } = req.body || {};
+    const { caption, tags, location, bookingId, stayBookingId, imageType, musicTitle, mediaUrl, muted } =
+      req.body || {};
 
     const postingUser = req.user; // posting requires sign-in
-    const affiliation = await resolveAffiliation(postingUser, bookingId);
+    const affiliation = await resolveAffiliation(postingUser, bookingId, stayBookingId);
 
     const reel = new Reel({
       user: postingUser._id,
@@ -215,6 +216,15 @@ router.delete(
   })
 );
 
+// GET /api/reels/stay/:stayId — guest tapes of a hostel/stay (its page)
+router.get(
+  '/stay/:stayId',
+  asyncHandler(async (req, res) => {
+    if (!/^[a-f0-9]{24}$/.test(req.params.stayId)) return res.json([]);
+    res.json(await stayReels(req.params.stayId));
+  })
+);
+
 // GET /api/reels/agency/:agencyId — Reels for a specific agency
 router.get('/agency/:agencyId', async (req, res, next) => {
   try {
@@ -224,6 +234,17 @@ router.get('/agency/:agencyId', async (req, res, next) => {
     next(error);
   }
 });
+
+// DELETE /api/reels/:id — delete my tape everywhere (DB, feed, likes/comments, R2 files).
+// Someone else's tape answers 404, exactly like a missing one.
+router.delete(
+  '/:id',
+  auth,
+  rateLimit({ name: 'reel-delete', max: 30 }),
+  asyncHandler(async (req, res) => {
+    res.json(await require('./reels.remove').deleteOwnReel(req.user, req.params.id));
+  })
+);
 
 // GET /api/reels/:id: one playable tape, shaped like a feed item (Home's
 // "Tape of the day" and shared links open the viewer by id). Served from

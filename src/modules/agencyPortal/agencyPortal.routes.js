@@ -5,6 +5,8 @@
  *   POST  /phone/send-otp     text a code to the business phone
  *   POST  /phone/verify-otp   { phone, code }
  *   PUT   /me                 create / update my agency page (starts unverified)
+ *   GET   /payout             my payout details (masked) or null
+ *   PUT   /payout             { pan, accountNumber, ifsc } checked by KYC
  *   GET   /trips              all my trips (draft, live, paused) with seats booked
  *   POST  /trips              new trip (draft unless verified + status: 'live')
  *   GET   /trips/:id          one of my trips
@@ -19,12 +21,13 @@ const { asyncHandler, HttpError } = require('../../shared/http');
 const portal = require('./agencyPortal.service');
 const validate = require('./agencyPortal.validate');
 const phoneOtp = require('./phoneOtp.service');
+const payout = require('./payout.service');
 
 const router = express.Router();
 const limitWrites = rateLimit({ name: 'agency-write', max: 60 });
 
 router.use(auth, (req, res, next) => {
-  if (req.user.role !== 'agency') return next(new HttpError(403, 'This is for agency accounts', 'NOT_AGENCY'));
+  if (req.user.role !== 'agency') return next(new HttpError(403, 'This is for business partner accounts', 'NOT_AGENCY'));
   next();
 });
 
@@ -41,6 +44,8 @@ router.put(
   asyncHandler(async (req, res) => {
     const existing = await portal.myAgency(req.user);
     const fields = validate.agencyProfile(req.body, { creating: !existing });
+    // What the business runs is chosen once, at sign-up.
+    if (existing) delete fields.kinds;
     // A new or changed phone must have been verified by OTP on this account.
     if (fields.phone !== undefined) {
       const phone = phoneOtp.normalizePhone(fields.phone);
@@ -72,6 +77,24 @@ router.post(
   limitOtpVerify,
   asyncHandler(async (req, res) => {
     res.json(await phoneOtp.verifyCode(req.user, req.body?.phone, req.body?.code));
+  })
+);
+
+// Paid KYC checks are capped per business per day in the service; this just stops spam.
+const limitPayout = rateLimit({ name: 'agency-payout', max: 30, windowSec: 3600 });
+
+router.get(
+  '/payout',
+  asyncHandler(async (req, res) => {
+    res.json({ payout: payout.summary(await portal.myAgency(req.user)) });
+  })
+);
+
+router.put(
+  '/payout',
+  limitPayout,
+  asyncHandler(async (req, res) => {
+    res.json({ payout: await payout.save(req.user, req.body) });
   })
 );
 

@@ -63,6 +63,9 @@ const PUSH_TEXT = {
   plan_poll: (name, text) => `${name} started a vote: ${text} 🗳️`,
   plan_removed: (_name, text) => `You were removed from the plan “${text}”`,
   traveller_cancelled: (name, text) => `${name} cancelled their ${text} booking. Their seats are free again.`,
+  // Stays: the server writes the sentence (with the refund amount).
+  stay_cancelled: (name, text) => `${name} ${text}`,
+  stay_refunded: (_name, text) => text,
   rating_reply: (name, text) => `${name} replied to your review: “${text}”`,
   pass_joined: (name, text) => `${name} joined your ${text} pass 🎒`,
   qotd_mention: (name, text) => `${name} mentioned you: “${text}”`,

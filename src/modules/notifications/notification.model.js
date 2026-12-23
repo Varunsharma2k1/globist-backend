@@ -20,6 +20,8 @@ const notificationSchema = new mongoose.Schema(
         'booking_cancelled',
         'rate_trip',
         'traveller_cancelled',
+        'stay_cancelled', // the host cancelled your stay ("… Full refund of ₹X is on its way.")
+        'stay_refunded', // a cancelled stay's refund went through (full sentence in text)
         'rating_reply',
         // Group trip plans
         'plan_joined',

@@ -20,7 +20,9 @@ module.exports = [
   ['/api/trips', require('./tripMatch/match.routes')], // GET /match (before /:id)
   ['/api/trips', require('./trips/trips.routes')],
   ['/api/agencies', require('./trips/agencies.routes')],
+  ['/api/agency/stays', require('./stays/stays.routes').hosts], // before /api/agency
   ['/api/agency', require('./agencyPortal/agencyPortal.routes')],
+  ['/api/stays', require('./stays/stays.routes').travellers],
   ['/api/home', require('./home/home.routes')], // GET / (one payload for Home)
   ['/api/happening', require('./home/happening.routes')], // GET /?cursor=&limit=
   ['/api/regions', require('./regionHub/hub.routes')], // /:id/hub, /:id/sections/:s, /:id/spots/:k

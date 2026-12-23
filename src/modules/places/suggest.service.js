@@ -10,7 +10,8 @@
  *
  * Where suggestions come from, cheapest first:
  *   1. places people already tagged on tapes (livePlaces, cached 30 s)
- *   2. the built-in gazetteer (55 well-known places, in memory)
+ *   2. the built-in gazetteer (55 well-known places) + cities.json (major
+ *      cities and towns, so a business can pick its city), in memory
  *   3. Google Places autocomplete, only when GOOGLE_MAPS_API_KEY is set and
  *      1 + 2 found fewer than `limit` (cached a day per query)
  * So with no Google key it still works, instantly and for free.
@@ -24,6 +25,8 @@ const logger = require('../../infra/logger');
 const { remember } = require('../../infra/redis');
 const maps = require('../../integrations/maps');
 const GAZETTEER = require('./gazetteer.json');
+// Major Indian cities and towns (name + state), for suggestions only (no map pins).
+const CITIES = require('./cities.json');
 const places = require('./places.service');
 
 const DEFAULT_LIMIT = 8;
@@ -85,6 +88,7 @@ async function knownPlaces() {
   }
   live.forEach((p) => add(p.name, p.state, p.count));
   GAZETTEER.forEach((g) => add(g.name, g.state, 0));
+  CITIES.forEach((c) => add(c.name, c.state, 0));
   return [...byName.values()];
 }
 

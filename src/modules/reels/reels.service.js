@@ -2,8 +2,8 @@
  * Reels business rules shared by every "create a reel" route.
  *
  * Agency tagging ("affiliate" reels) is earned, never claimed: a reel is
- * linked to an agency ONLY through a booking the poster made on TripTape,
- * and only once that trip is over.
+ * linked to an agency ONLY through a booking the poster made on TripTape
+ * (a trip, or a hostel/stay), and only once that trip or stay is over.
  * The agency comes from that booking — never from the request — so nobody
  * can tag an agency they didn't travel with by calling the API directly.
  */
@@ -11,19 +11,53 @@ const mongoose = require('mongoose');
 const { HttpError } = require('../../shared/http');
 const Reel = require('./reel.model');
 const Booking = require('../booking/booking.model');
+const Agency = require('../trips/agency.model');
+const { StayBooking } = require('../stays/stay.models');
+const { todayIST } = require('../stays/stays.stock');
 const { tripFinished } = require('../booking/booking.service');
 const { remember, cache } = require('../../infra/redis');
 const { READ_REPLICA } = require('../../infra/mongo');
 
 // Never sent to the app: the private upload key, the tagged booking, old likes array.
-const PRIVATE_FIELDS = '-rawKey -booking -likedBy';
+const PRIVATE_FIELDS = '-rawKey -booking -stayBooking -likedBy';
+
+const validId = (id) => typeof id === 'string' && mongoose.isValidObjectId(id);
+
+/** Tag from a hostel/stay booking: same rules as a trip (own booking, after checkout, not cancelled, once). */
+async function stayAffiliation(user, stayBookingId) {
+  if (!validId(stayBookingId)) throw new HttpError(400, 'Invalid booking');
+  const b = await StayBooking.findOne({ _id: stayBookingId, user: user._id })
+    .select('stay agency agencyCode status checkOut tapeUsedAt')
+    .lean();
+  if (!b) throw new HttpError(403, 'You can only tag a stay you booked');
+  if (b.status === 'cancelled' || b.status === 'pending')
+    throw new HttpError(409, 'This booking can’t be tagged', 'BOOKING_NOT_TAGGABLE');
+  if (b.status !== 'completed' && b.checkOut > todayIST()) {
+    throw new HttpError(
+      409,
+      `You can post a tape for this stay from your checkout day (${b.checkOut}).`,
+      'TRIP_NOT_FINISHED'
+    );
+  }
+  if (b.tapeUsedAt || (await Reel.exists({ stayBooking: b._id, user: user._id }))) {
+    throw new HttpError(409, 'You already posted a tape for this stay', 'BOOKING_ALREADY_TAGGED');
+  }
+  return {
+    agency: b.agency,
+    agencyCode: b.agencyCode || (await Agency.codeFor(b.agency)),
+    stay: b.stay,
+    stayBooking: b._id,
+    isAffiliate: true,
+  };
+}
 
 /**
  * @param {Object} user  req.user
- * @param {string} [bookingId]
- * @returns {Promise<{agency?: ObjectId, booking?: ObjectId, isAffiliate: boolean}>}
+ * @param {string} [bookingId]      a trip booking
+ * @param {string} [stayBookingId]  or a hostel/stay booking (never both)
+ * @returns {Promise<{agency?: ObjectId, booking?: ObjectId, stay?: ObjectId, stayBooking?: ObjectId, isAffiliate: boolean}>}
  */
-async function resolveAffiliation(user, bookingId) {
+async function resolveAffiliation(user, bookingId, stayBookingId) {
   // Tapes come from travellers who went on the trip; agencies don't post their own.
   if (user.role === 'agency') {
     throw new HttpError(
@@ -32,11 +66,15 @@ async function resolveAffiliation(user, bookingId) {
       'AGENCY_CANT_POST'
     );
   }
+  if (bookingId && stayBookingId) throw new HttpError(400, 'Tag one trip or one stay, not both');
+  if (stayBookingId) return stayAffiliation(user, stayBookingId);
   if (!bookingId) return { isAffiliate: false }; // plain post: no agency, whatever the client sent
   if (typeof bookingId !== 'string' || !mongoose.isValidObjectId(bookingId)) {
     throw new HttpError(400, 'Invalid booking');
   }
-  const booking = await Booking.findOne({ _id: bookingId, user: user._id }).select('agency status checkOut');
+  const booking = await Booking.findOne({ _id: bookingId, user: user._id }).select(
+    'agency agencyCode status checkOut tapeUsedAt'
+  );
   if (!booking) throw new HttpError(403, 'You can only tag a trip you booked');
   // Only after the trip is over (and so can no longer be cancelled): a tape
   // and its reward can't be earned on a booking that later gets cancelled.
@@ -47,10 +85,15 @@ async function resolveAffiliation(user, bookingId) {
     const back = booking.checkOut ? new Date(booking.checkOut).toDateString() : 'your return date';
     throw new HttpError(409, `You can post a tape for this trip after it ends (${back}).`, 'TRIP_NOT_FINISHED');
   }
-  if (await Reel.exists({ booking: booking._id, user: user._id })) {
+  if (booking.tapeUsedAt || (await Reel.exists({ booking: booking._id, user: user._id }))) {
     throw new HttpError(409, 'You already posted a tape for this trip', 'BOOKING_ALREADY_TAGGED');
   }
-  return { agency: booking.agency, booking: booking._id, isAffiliate: true };
+  return {
+    agency: booking.agency,
+    agencyCode: booking.agencyCode || (await Agency.codeFor(booking.agency)),
+    booking: booking._id,
+    isAffiliate: true,
+  };
 }
 
 /**
@@ -75,6 +118,17 @@ function agencyReels(agencyId, { limit = 30 } = {}) {
 
 // A tape "counts" once it's playable: finished processing and has a video.
 const PLAYABLE = { status: { $in: ['ready', null] }, mediaUrl: { $nin: [null, ''] } };
+
+/** Guest tapes of one hostel/stay (its page), newest first. Only ever set from a verified stay booking. */
+function stayReels(stayId, { limit = 20 } = {}) {
+  return Reel.find({ stay: stayId, ...PLAYABLE })
+    .select(PRIVATE_FIELDS)
+    .populate('user', 'name explorerTier avatar')
+    .sort({ createdAt: -1 })
+    .limit(limit)
+    .read(READ_REPLICA)
+    .lean();
+}
 
 /**
  * Live map numbers from the tapes themselves (no extra data stored):
@@ -165,6 +219,7 @@ module.exports = {
   userReels,
   resolveAffiliation,
   agencyReels,
+  stayReels,
   tapeStats,
   refreshTapeStats,
   countByLocation,

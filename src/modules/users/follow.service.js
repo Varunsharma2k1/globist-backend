@@ -3,6 +3,7 @@ const { HttpError } = require('../../shared/http');
 const Follow = require('./follow.model');
 const User = require('./user.model');
 const Reel = require('../reels/reel.model');
+const Agency = require('../trips/agency.model');
 const { groupEvent } = require('../notifications/grouped');
 
 const PUBLIC_USER = 'name avatar role explorerTier';
@@ -24,12 +25,25 @@ async function publicProfile(userId, viewer) {
   assertId(userId);
   const user = await User.findById(userId).select(`${PUBLIC_USER} bio location username website`).lean();
   if (!user) throw new HttpError(404, 'User not found');
-  const [c, tapes, followed] = await Promise.all([
+  const [c, tapes, followed, business] = await Promise.all([
     counts(userId),
     Reel.countDocuments({ user: userId, status: { $in: ['ready', null] }, mediaUrl: { $nin: [null, ''] } }),
     viewer ? Follow.exists({ follower: viewer._id, following: userId }) : null,
+    // A TripTape partner: the app opens their business page instead. Only an
+    // approved business (an unapproved page is hidden from everyone else).
+    user.role === 'agency'
+      ? Agency.findOne({ owner: userId, isVerified: true }).select('name kinds isVerified').lean()
+      : null,
   ]);
-  return { user, ...c, tapes, isFollowing: Boolean(followed) };
+  return {
+    user,
+    ...c,
+    tapes,
+    isFollowing: Boolean(followed),
+    business: business
+      ? { _id: business._id, name: business.name, kinds: business.kinds || ['trips'], isVerified: true }
+      : null,
+  };
 }
 
 async function follow(viewer, userId) {

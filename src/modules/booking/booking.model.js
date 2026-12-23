@@ -5,6 +5,7 @@ const bookingSchema = new mongoose.Schema(
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     trip: { type: mongoose.Schema.Types.ObjectId, ref: 'Trip', required: true },
     agency: { type: mongoose.Schema.Types.ObjectId, ref: 'Agency', required: true },
+    agencyCode: { type: String }, // partner ID at booking time (Agency.code)
     checkIn: { type: Date, required: true },
     checkOut: { type: Date, required: true },
     adults: { type: Number, default: 1, min: 1 },
@@ -17,6 +18,8 @@ const bookingSchema = new mongoose.Schema(
     platformFeePercent: { type: Number, default: 0 },
     // Rupee amounts this booking earns (see booking/rewards.js); rates stay on the server.
     rewards: { tape: { type: Number, default: 0 }, referral: { type: Number, default: 0 } },
+    // Set when this booking's tagged tape was deleted: it can't be tagged (and rewarded) again.
+    tapeUsedAt: Date,
     paymentMethod: { type: String, enum: ['upi', 'card', 'netbanking'], default: 'upi' },
     referralPointsUsed: { type: Number, default: 0 },
     status: { type: String, enum: ['pending', 'confirmed', 'completed', 'cancelled'], default: 'confirmed' },

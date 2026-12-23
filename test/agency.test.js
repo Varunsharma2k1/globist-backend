@@ -60,7 +60,7 @@ const verifiedProfile = async (token, extra = {}) => {
   assert.equal((await call('POST', '/agency/phone/send-otp', { phone }, token)).status, 200);
   const code = sent[`+91${phone}`];
   assert.equal((await call('POST', '/agency/phone/verify-otp', { phone, code }, token)).status, 200);
-  return { name: 'Peak Co', location: 'Manali', gstin: GSTIN, phone, ...extra };
+  return { name: `Peak Co ${phoneN}`, location: 'Manali', gstin: GSTIN, phone, ...extra };
 };
 const PROFILE = { name: 'Peak Co', location: 'Manali', phone: '9876543210', gstin: GSTIN };
 const TRIP = {
@@ -83,10 +83,9 @@ test('agency signs up, drafts trips, goes live once verified', async () => {
   assert.equal((await call('GET', '/agency/me', null, owner.token)).data.agency, null);
   assert.equal((await call('POST', '/agency/trips', TRIP, owner.token)).status, 404);
 
-  // Phone must be OTP-verified and GSTIN valid.
+  // Phone must be OTP-verified; GSTIN is optional but must be valid if given.
   assert.equal((await call('PUT', '/agency/me', PROFILE, owner.token)).data.code, 'PHONE_NOT_VERIFIED');
   const fields = await verifiedProfile(owner.token);
-  assert.equal((await call('PUT', '/agency/me', { ...fields, gstin: '' }, owner.token)).status, 400);
   assert.equal((await call('PUT', '/agency/me', { ...fields, gstin: '27AAPFU0939F1ZX' }, owner.token)).status, 400);
   const created = await call('PUT', '/agency/me', { ...fields, isVerified: true, rating: 5 }, owner.token);
   assert.equal(created.status, 200);
@@ -119,7 +118,7 @@ test('agency signs up, drafts trips, goes live once verified', async () => {
   );
 
   // We verify it; now it can publish.
-  await Agency.updateOne({ _id: agencyId }, { isVerified: true });
+  await Agency.updateOne({ _id: agencyId }, { isVerified: true, payout: { status: 'verified' } });
   // No itinerary, no publishing: travellers always get a day-by-day plan.
   const noPlan = { ...TRIP, name: 'No Plan Trek', itinerary: [] };
   assert.equal((await call('POST', '/agency/trips', { ...noPlan, status: 'live' }, owner.token)).status, 400);
@@ -212,7 +211,7 @@ test('full trip listing: batches, room-sharing prices, GST, day 0, packing list'
   const owner = await newUser('agency');
   await call('PUT', '/agency/me', await verifiedProfile(owner.token), owner.token);
   const me = (await call('GET', '/agency/me', null, owner.token)).data.agency;
-  await Agency.updateOne({ _id: me._id }, { isVerified: true });
+  await Agency.updateOne({ _id: me._id }, { isVerified: true, payout: { status: 'verified' } });
   const traveller = await newUser('traveler');
 
   const LISTING = {
@@ -318,7 +317,7 @@ test('seats count down on booking, sell out, and come back on cancel', async () 
   const owner = await newUser('agency');
   await call('PUT', '/agency/me', await verifiedProfile(owner.token), owner.token);
   const me = (await call('GET', '/agency/me', null, owner.token)).data.agency;
-  await Agency.updateOne({ _id: me._id }, { isVerified: true });
+  await Agency.updateOne({ _id: me._id }, { isVerified: true, payout: { status: 'verified' } });
   const t = (
     await call(
       'POST',
@@ -401,7 +400,7 @@ test('reviews: no open comment box; the agency replies to real ratings', async (
   const owner = await newUser('agency');
   await call('PUT', '/agency/me', await verifiedProfile(owner.token), owner.token);
   const me = (await call('GET', '/agency/me', null, owner.token)).data.agency;
-  await Agency.updateOne({ _id: me._id }, { isVerified: true });
+  await Agency.updateOne({ _id: me._id }, { isVerified: true, payout: { status: 'verified' } });
   const trip = await Trip.create({ name: 'Reply Trek', agency: me._id, pricePerPerson: 4000, duration: 2 });
   const traveller = await newUser('traveler');
   const past = new Date(Date.now() - 864e5);
@@ -436,7 +435,7 @@ test('cancelling takes back the referral reward (no book-then-cancel farming)', 
   const owner = await newUser('agency');
   await call('PUT', '/agency/me', await verifiedProfile(owner.token), owner.token);
   const me = (await call('GET', '/agency/me', null, owner.token)).data.agency;
-  await Agency.updateOne({ _id: me._id }, { isVerified: true });
+  await Agency.updateOne({ _id: me._id }, { isVerified: true, payout: { status: 'verified' } });
   const trip = await Trip.create({ name: 'Referral Trek', agency: me._id, pricePerPerson: 10000, duration: 2 });
   const creator = await newUser('traveler');
   const booker = await newUser('traveler');
@@ -459,4 +458,101 @@ test('cancelling takes back the referral reward (no book-then-cancel farming)', 
   assert.equal((await call('PATCH', `/bookings/${id}/cancel`, null, booker.token)).status, 200);
   assert.equal(await pts(), 0);
   assert.equal((await User.findById(booker.user._id).lean()).stats.trips, 0);
+});
+
+test('business names are unique, partner ID is given once, what you run is fixed', async () => {
+  const a = await newUser('agency');
+  const b = await newUser('agency');
+  const first = await call(
+    'PUT',
+    '/agency/me',
+    await verifiedProfile(a.token, { name: 'Snow Peak Hostels', kinds: ['stays'] }),
+    a.token
+  );
+  assert.equal(first.status, 200);
+  assert.match(first.data.code, /^TT-[2-9A-HJKMNP-Z]{6}$/);
+
+  // Same name, different case/spacing/punctuation: taken.
+  const dup = await call('PUT', '/agency/me', await verifiedProfile(b.token, { name: 'snow-peak  hostels!' }), b.token);
+  assert.equal(dup.status, 409);
+  assert.equal(dup.data.code, 'NAME_TAKEN');
+
+  // Re-saving your own name is fine; the ID and "what you run" don't change.
+  const again = await call('PUT', '/agency/me', { name: 'Snow Peak Hostels', kinds: ['trips'] }, a.token);
+  assert.equal(again.status, 200);
+  assert.equal(again.data.code, first.data.code);
+  assert.deepEqual(again.data.kinds, ['stays']);
+});
+
+test("chat with a business: the customer sees the business, the owner sees the customer", async () => {
+  const owner = await newUser('agency');
+  await call('PUT', '/agency/me', await verifiedProfile(owner.token, { name: 'Hill Hostel Co' }), owner.token);
+  const me = (await call('GET', '/agency/me', null, owner.token)).data.agency;
+  await Agency.updateOne({ _id: me._id }, { isVerified: true });
+  // The customer is itself a business account here (like "agency 3" messaging a hostel).
+  const customer = await newUser('agency');
+
+  const opened = await call('POST', '/chat/conversations', { agencyId: me._id }, customer.token);
+  assert.equal(opened.status, 200, JSON.stringify(opened.data));
+  assert.equal(opened.data.conversation.other.name, 'Hill Hostel Co', 'customer sees the business');
+  assert.equal(String(opened.data.conversation.agency._id), String(me._id));
+
+  const convId = opened.data.conversation._id;
+  await call('POST', `/chat/conversations/${convId}/messages`, { text: 'Hi, beds free?', clientId: `c-${Date.now()}` }, customer.token);
+
+  const ownerInbox = (await call('GET', '/chat/conversations', null, owner.token)).data.conversations;
+  const row = ownerInbox.find((c) => String(c._id) === String(convId));
+  assert.ok(row, 'owner has the chat');
+  assert.equal(row.other.name, customer.user.name, 'owner sees the customer, not their own business');
+  assert.equal(row.agency, null);
+  assert.equal(row.other.isVerified, false, 'no business tick on a customer');
+
+  // The customer's own inbox still shows the business.
+  const custRow = (await call('GET', '/chat/conversations', null, customer.token)).data.conversations.find(
+    (c) => String(c._id) === String(convId)
+  );
+  assert.equal(custRow.other.name, 'Hill Hostel Co');
+});
+
+test('chat between two partners: each sees the other as their approved business', async () => {
+  const hostel = await newUser('agency');
+  await call('PUT', '/agency/me', await verifiedProfile(hostel.token, { name: 'Ridge Hostel' }), hostel.token);
+  const hostelBiz = (await call('GET', '/agency/me', null, hostel.token)).data.agency;
+  await Agency.updateOne({ _id: hostelBiz._id }, { isVerified: true, kinds: ['stays'] });
+
+  const tripCo = await newUser('agency');
+  await call('PUT', '/agency/me', await verifiedProfile(tripCo.token, { name: 'Peak Trips' }), tripCo.token);
+  const tripBiz = (await call('GET', '/agency/me', null, tripCo.token)).data.agency;
+
+  const opened = await call('POST', '/chat/conversations', { agencyId: hostelBiz._id }, tripCo.token);
+  const convId = opened.data.conversation._id;
+  const ownerRow = async () =>
+    (await call('GET', '/chat/conversations', null, hostel.token)).data.conversations.find(
+      (c) => String(c._id) === String(convId)
+    );
+
+  // Not approved yet: shown as a plain customer (its page is hidden, no borrowed tick).
+  let row = await ownerRow();
+  assert.equal(row.agency, null);
+  assert.equal(row.other.isVerified, false);
+  assert.equal((await call('GET', `/users/${tripCo.user._id}/public`)).data.business, null);
+
+  await Agency.updateOne({ _id: tripBiz._id }, { isVerified: true });
+  row = await ownerRow();
+  assert.equal(row.other.name, 'Peak Trips', 'hostel sees the trip business, not the person');
+  assert.equal(row.other.isVerified, true, 'with its tick');
+  assert.equal(String(row.agency._id), String(tripBiz._id), 'tap opens its business page');
+  assert.deepEqual(row.agency.kinds, ['trips']);
+
+  // The trip business still sees the hostel (the business the chat is about).
+  const mine = (await call('GET', '/chat/conversations', null, tripCo.token)).data.conversations.find(
+    (c) => String(c._id) === String(convId)
+  );
+  assert.equal(mine.other.name, 'Ridge Hostel');
+  assert.deepEqual(mine.agency.kinds, ['stays']);
+
+  // Opening the person's profile points to the business page instead.
+  const profile = (await call('GET', `/users/${tripCo.user._id}/public`)).data;
+  assert.equal(String(profile.business._id), String(tripBiz._id));
+  assert.equal(profile.business.isVerified, true);
 });

@@ -84,8 +84,45 @@ async function attachReelCards(messages) {
 /** What the inbox row and push notification say for a message. */
 const previewText = (kind, text) => (kind === 'reel' ? text || 'Shared a tape' : text);
 
+const BUSINESS_FIELDS = 'name isVerified owner kinds';
+
+/**
+ * The business a person speaks for in this chat. First the chat's own
+ * business, but only if they own it: a chat opened from a business's page is
+ * tagged with it, and its owner must see the CUSTOMER, not themselves. Then
+ * the business they own, if any: when two partners talk, each sees the other
+ * as a business (name, tick, page), not as a traveller.
+ * `owned` maps userId → the business that user owns (see ownedBusinesses).
+ */
+function businessOf(conv, person, owned) {
+  if (!person?._id) return null;
+  const agency = conv.agency && conv.agency.name ? conv.agency : null;
+  if (agency && String(agency.owner || '') === String(person._id)) return agency;
+  return owned?.get(String(person._id)) || null;
+}
+
+/**
+ * The businesses owned by the people in these direct chats, in ONE query
+ * (uses the unique owner index). Only agency-role accounts can own one, and
+ * only APPROVED businesses count: an unapproved page is hidden from others
+ * (it would 404) and must not borrow a business's look before review.
+ * @returns {Promise<Map<string, object>>} userId → { _id, name, isVerified, kinds }
+ */
+async function ownedBusinesses(convs) {
+  const ids = new Set();
+  for (const conv of convs) {
+    if (!conv || conv.kind === 'group') continue;
+    for (const p of conv.participants || []) if (p?.role === 'agency' && p._id) ids.add(String(p._id));
+  }
+  if (!ids.size) return new Map();
+  const rows = await Agency.find({ owner: { $in: [...ids] }, isVerified: true })
+    .select(BUSINESS_FIELDS)
+    .lean();
+  return new Map(rows.map((a) => [String(a.owner), a]));
+}
+
 /** Shapes a conversation for one viewer: the other person, their unread count. */
-function serializeConversation(conv, viewerId) {
+function serializeConversation(conv, viewerId, owned) {
   const me = String(viewerId);
   if (conv.kind === 'group') {
     return {
@@ -102,7 +139,8 @@ function serializeConversation(conv, viewerId) {
     };
   }
   const other = conv.participants.find((p) => String(p._id || p) !== me) || {};
-  const agency = conv.agency && conv.agency.name ? conv.agency : null;
+  // The business name stands in for the other person only when they own it.
+  const agency = businessOf(conv, other, owned);
   return {
     _id: conv._id,
     other: {
@@ -114,7 +152,9 @@ function serializeConversation(conv, viewerId) {
       // their email is confirmed; showing it as a badge would let anyone look official.
       isVerified: agency ? Boolean(agency.isVerified) : false,
     },
-    agency: agency ? { _id: agency._id, name: agency.name } : null,
+    agency: agency
+      ? { _id: agency._id, name: agency.name, isVerified: Boolean(agency.isVerified), kinds: agency.kinds || ['trips'] }
+      : null,
     lastMessage: conv.lastMessage?.createdAt ? conv.lastMessage : null,
     unread: conv.unread?.get(me) || 0,
     otherLastReadAt: conv.lastReadAt?.get(String(other._id)) || null,
@@ -123,7 +163,7 @@ function serializeConversation(conv, viewerId) {
 }
 
 async function loadConversation(id) {
-  return Conversation.findById(id).populate('participants', USER_FIELDS).populate('agency', 'name isVerified');
+  return Conversation.findById(id).populate('participants', USER_FIELDS).populate('agency', BUSINESS_FIELDS);
 }
 
 /** Throws unless `userId` is in the conversation. */
@@ -156,9 +196,10 @@ async function listConversationsPage(userId, { cursor, limit } = {}) {
   const query = Conversation.find({ participants: userId, ...olderThan(parseCursor(cursor), 'updatedAt') })
     .sort({ updatedAt: -1, _id: -1 }) // uses the { participants, updatedAt } index
     .populate('participants', USER_FIELDS)
-    .populate('agency', 'name isVerified');
+    .populate('agency', BUSINESS_FIELDS);
   const { rows, nextCursor } = await page(query, size, 'updatedAt');
-  return { conversations: rows.map((c) => serializeConversation(c, userId)), nextCursor };
+  const owned = await ownedBusinesses(rows);
+  return { conversations: rows.map((c) => serializeConversation(c, userId, owned)), nextCursor };
 }
 
 /**
@@ -243,7 +284,8 @@ async function findOrCreateConversation(meId, target) {
     },
     { upsert: true, new: true }
   );
-  return serializeConversation(await loadConversation(conv._id), meId);
+  const full = await loadConversation(conv._id);
+  return serializeConversation(full, meId, await ownedBusinesses([full]));
 }
 
 /**
@@ -338,12 +380,13 @@ async function sendMessage(conversationId, senderId, { text, clientId, reelId } 
     { new: true }
   )
     .populate('participants', USER_FIELDS)
-    .populate('agency', 'name isVerified');
+    .populate('agency', BUSINESS_FIELDS);
 
+  const owned = await ownedBusinesses([updated]);
   for (const p of updated.participants) {
     emitToUser(p._id, 'message:new', {
       message,
-      conversation: serializeConversation(updated, p._id),
+      conversation: serializeConversation(updated, p._id, owned),
     });
   }
   if (updated.kind === 'group' && updated.plan) {
@@ -361,7 +404,7 @@ async function sendMessage(conversationId, senderId, { text, clientId, reelId } 
         title:
           updated.kind === 'group'
             ? `${sender?.name || 'Someone'} · ${updated.title || 'Group plan'}`
-            : sender?.name || 'New message',
+            : businessOf(updated, sender, owned)?.name || sender?.name || 'New message',
         body: preview.length > 120 ? `${preview.slice(0, 117)}…` : preview,
         data: { type: 'chat', conversationId: String(conv._id) },
       })

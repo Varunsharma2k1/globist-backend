@@ -64,8 +64,13 @@ router.get('/:id', optionalAuth, async (req, res, next) => {
 
     // The owner previews every trip (drafts too); travellers see live ones.
     const trips = await Trip.find({ agency: agency._id, ...(mine ? {} : PUBLIC_TRIP) }).populate('region', 'name');
+    // A stays business: its property (photos lead its page's header).
+    // Lazy require: the stays module depends on this one.
+    const stays = (agency.kinds || []).includes('stays')
+      ? await require('../stays/stays.public').forAgency(agency._id, { mine })
+      : [];
 
-    res.json({ agency, trips });
+    res.json({ agency, trips, stays });
   } catch (error) {
     next(error);
   }

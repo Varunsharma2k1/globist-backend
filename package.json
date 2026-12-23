@@ -36,6 +36,7 @@
     "ioredis": "^6.1.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^9.13.6",
+    "nodemailer": "^7.0.13",
     "pg": "^8.23.1",
     "posthog-node": "^6.1.0",
     "razorpay": "^2.9.8",

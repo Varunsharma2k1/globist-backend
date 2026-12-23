@@ -15,9 +15,20 @@ const Session = require('../src/modules/auth/session.model');
 const User = require('../src/modules/users/user.model');
 
 const sentMail = [];
+let failMail = false; // true: sending throws, like SES being down
 mailer.sendEmail = async (msg) => {
+  if (failMail) throw new Error('SES down');
   sentMail.push(msg);
   return { mock: true };
+};
+// Reset codes are emailed after the reply goes out: wait for one to land.
+const mailFor = async (to, { since = 0, subject = /reset code/ } = {}) => {
+  for (let i = 0; i < 100; i++) {
+    const hit = sentMail.slice(since).filter((m) => m.to === to && subject.test(m.subject)).pop();
+    if (hit) return hit;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`no mail for ${to}`);
 };
 
 let server;
@@ -160,7 +171,7 @@ test('password reset: generic reply, one-time code, attempt cap, signs out all d
   const ghost = await call('POST', '/auth/password/forgot', { email: newEmail() });
   const real = await call('POST', '/auth/password/forgot', { email });
   assert.deepEqual(ghost.data, real.data); // no way to tell which exists
-  const mail = sentMail.find((m) => m.to === email);
+  const mail = await mailFor(email);
   const code = mail.text.match(/\b(\d{6})\b/)[1];
 
   const wrong = await call('POST', '/auth/password/reset', {
@@ -173,6 +184,7 @@ test('password reset: generic reply, one-time code, attempt cap, signs out all d
   const ok = await call('POST', '/auth/password/reset', { email, code, newPassword: 'brand-new-pass-1' });
   assert.equal(ok.status, 200);
   assert.ok(ok.data.token);
+  await mailFor(email, { subject: /password was changed/ }); // heads-up to the inbox
   // Old device is out, old password is dead, code can't be reused.
   assert.equal((await call('POST', '/auth/refresh', { refreshToken: first.refreshToken })).status, 401);
   assert.equal((await call('POST', '/auth/login', { email, password: 'correct-horse-1' })).status, 401);
@@ -185,10 +197,7 @@ test('password reset: generic reply, one-time code, attempt cap, signs out all d
   const email2 = newEmail();
   await signup(email2);
   await call('POST', '/auth/password/forgot', { email: email2 });
-  const code2 = sentMail
-    .filter((m) => m.to === email2)
-    .pop()
-    .text.match(/\b(\d{6})\b/)[1];
+  const code2 = (await mailFor(email2)).text.match(/\b(\d{6})\b/)[1];
   const bad = code2 === '999999' ? '888888' : '999999';
   for (let i = 0; i < 5; i++)
     await call('POST', '/auth/password/reset', { email: email2, code: bad, newPassword: 'brand-new-pass-1' });
@@ -197,6 +206,32 @@ test('password reset: generic reply, one-time code, attempt cap, signs out all d
       .status,
     400
   );
+});
+
+test('password reset: a failing email still gives the same reply (no account leak)', async () => {
+  const email = newEmail();
+  await signup(email);
+  const ghost = await call('POST', '/auth/password/forgot', { email: newEmail() });
+  failMail = true;
+  try {
+    const real = await call('POST', '/auth/password/forgot', { email });
+    assert.equal(real.status, 200);
+    assert.deepEqual(real.data, ghost.data);
+  } finally {
+    await sleep(50); // let the background send fail before turning mail back on
+    failMail = false;
+  }
+});
+
+test('password reset email: code in subject, text and html; no links', async () => {
+  const email = newEmail();
+  await signup(email);
+  await call('POST', '/auth/password/forgot', { email });
+  const mail = await mailFor(email);
+  const code = mail.text.match(/\b(\d{6})\b/)[1];
+  assert.match(mail.subject, new RegExp(code));
+  assert.match(mail.html, new RegExp(`${code.slice(0, 3)} ${code.slice(3)}`));
+  assert.doesNotMatch(mail.html, /<a\s/i); // codes only: nothing for phishing to copy
 });
 
 test('change password keeps this device, signs out the others', async () => {

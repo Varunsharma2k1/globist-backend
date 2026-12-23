@@ -53,6 +53,11 @@ test('booking a real trip: confirmed, return date from trip length', async () =>
   assert.equal(status, 201);
   assert.equal(data.status, 'confirmed'); // completes only after the trip ends
   assert.equal(new Date(data.checkOut).toISOString().slice(0, 10), '2027-01-15');
+  // Stamped with the partner ID (an older agency without one gets it now, once).
+  assert.match(data.agencyCode, /^TT-[2-9A-HJKMNP-Z]{6}$/);
+  assert.equal((await Agency.findById(agency._id).lean()).code, data.agencyCode);
+  const second = await book(me.token, { checkIn: '2027-02-10' });
+  assert.equal(second.data.agencyCode, data.agencyCode);
 });
 
 test('bad trip ids and dates are refused clearly', async () => {

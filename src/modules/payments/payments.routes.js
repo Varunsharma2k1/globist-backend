@@ -5,6 +5,15 @@ const { asyncHandler, HttpError } = require('../../shared/http');
 const Booking = require('../booking/booking.model');
 const razorpay = require('../../integrations/razorpay');
 const payments = require('./payments.service');
+const stayPayments = require('../stays/stays.payments');
+
+/** Trip bookings and stay bookings both pay through Razorpay; route each order to its owner. */
+const confirmAny = async (orderId, paymentId) =>
+  (await stayPayments.ownsOrder(orderId))
+    ? stayPayments.confirmByOrder(orderId, paymentId)
+    : payments.confirmByOrder(orderId, paymentId);
+const failAny = async (orderId) =>
+  (await stayPayments.ownsOrder(orderId)) ? stayPayments.failByOrder(orderId) : payments.failByOrder(orderId);
 const logger = require('../../infra/logger');
 
 /**
@@ -21,10 +30,13 @@ webhookRouter.post(
     }
     const event = JSON.parse(req.body.toString('utf8'));
     const entity = event.payload?.payment?.entity;
+    const refund = event.payload?.refund?.entity;
     if (event.event === 'payment.captured' || event.event === 'order.paid') {
-      await payments.confirmByOrder(entity?.order_id || event.payload?.order?.entity?.id, entity?.id);
+      await confirmAny(entity?.order_id || event.payload?.order?.entity?.id, entity?.id);
     } else if (event.event === 'payment.failed' && entity?.order_id) {
-      await payments.failByOrder(entity.order_id);
+      await failAny(entity.order_id);
+    } else if ((event.event === 'refund.processed' || event.event === 'refund.failed') && refund?.id) {
+      await stayPayments.onRefundEvent(refund.id, event.event === 'refund.processed');
     } else {
       logger.debug('razorpay webhook ignored', { event: event.event });
     }
@@ -42,6 +54,9 @@ router.post(
     const { orderId, paymentId, signature } = req.body || {};
     if (!razorpay.verifyCheckout({ orderId, paymentId, signature }))
       throw new HttpError(400, 'Payment verification failed');
+    if (await stayPayments.ownsOrder(orderId, req.user._id)) {
+      return res.json({ booking: (await stayPayments.confirmByOrder(orderId, paymentId)).booking });
+    }
     const owned = await Booking.exists({ 'payment.orderId': orderId, user: req.user._id });
     if (!owned) throw new HttpError(404, 'Booking not found');
     const { booking } = await payments.confirmByOrder(orderId, paymentId);
@@ -49,12 +64,33 @@ router.post(
   })
 );
 
-// POST /api/payments/mock/confirm { bookingId } — dev only, no Razorpay keys.
+// GET /api/payments/config — what the app's checkout needs. Public: no secrets
+// here (the key id is the publishable one). The app asks this rather than
+// hard-coding anything, so turning payments on is a server setting.
+router.get('/config', (req, res) => {
+  res.json({
+    gateway: env.features.razorpay ? 'razorpay' : 'mock',
+    keyId: razorpay.publicKeyId(),
+    currency: 'INR',
+    stays: { online: stayPayments.online(), holdMinutes: env.payments.holdMinutes },
+  });
+});
+
+// POST /api/payments/mock/confirm { bookingId, kind?: 'stay' } — dev only, no Razorpay keys.
 router.post(
   '/mock/confirm',
   auth,
   asyncHandler(async (req, res) => {
     if (env.features.razorpay || env.isProd) throw new HttpError(404, 'Not found');
+    if (req.body?.kind === 'stay') {
+      const { StayBooking } = require('../stays/stay.models');
+      const sb = await StayBooking.findOne({ _id: String(req.body.bookingId || ''), user: req.user._id })
+        .select('payment')
+        .lean()
+        .catch(() => null);
+      if (!sb?.payment?.orderId) throw new HttpError(404, 'Booking not found');
+      return res.json(await stayPayments.confirmByOrder(sb.payment.orderId, `pay_mock_${Date.now()}`));
+    }
     const booking = await Booking.findOne({ _id: req.body?.bookingId, user: req.user._id });
     if (!booking?.payment?.orderId) throw new HttpError(404, 'Booking not found');
     const out = await payments.confirmByOrder(booking.payment.orderId, `pay_mock_${Date.now()}`);
