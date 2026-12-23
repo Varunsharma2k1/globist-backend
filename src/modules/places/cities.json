@@ -1,0 +1,474 @@
+[
+{
+"name": "New Delhi",
+"state": "DL"
+},
+{
+"name": "Delhi",
+"state": "DL"
+},
+{
+"name": "Mumbai",
+"state": "MH"
+},
+{
+"name": "Pune",
+"state": "MH"
+},
+{
+"name": "Nagpur",
+"state": "MH"
+},
+{
+"name": "Nashik",
+"state": "MH"
+},
+{
+"name": "Aurangabad",
+"state": "MH"
+},
+{
+"name": "Lonavala",
+"state": "MH"
+},
+{
+"name": "Mahabaleshwar",
+"state": "MH"
+},
+{
+"name": "Bengaluru",
+"state": "KA"
+},
+{
+"name": "Mysuru",
+"state": "KA"
+},
+{
+"name": "Mangaluru",
+"state": "KA"
+},
+{
+"name": "Coorg",
+"state": "KA"
+},
+{
+"name": "Chikmagalur",
+"state": "KA"
+},
+{
+"name": "Gokarna",
+"state": "KA"
+},
+{
+"name": "Hampi",
+"state": "KA"
+},
+{
+"name": "Hubballi",
+"state": "KA"
+},
+{
+"name": "Chennai",
+"state": "TN"
+},
+{
+"name": "Coimbatore",
+"state": "TN"
+},
+{
+"name": "Puducherry",
+"state": "PY"
+},
+{
+"name": "Hyderabad",
+"state": "TS"
+},
+{
+"name": "Warangal",
+"state": "TS"
+},
+{
+"name": "Visakhapatnam",
+"state": "AP"
+},
+{
+"name": "Vijayawada",
+"state": "AP"
+},
+{
+"name": "Tirupati",
+"state": "AP"
+},
+{
+"name": "Kolkata",
+"state": "WB"
+},
+{
+"name": "Darjeeling",
+"state": "WB"
+},
+{
+"name": "Siliguri",
+"state": "WB"
+},
+{
+"name": "Kalimpong",
+"state": "WB"
+},
+{
+"name": "Ahmedabad",
+"state": "GJ"
+},
+{
+"name": "Surat",
+"state": "GJ"
+},
+{
+"name": "Vadodara",
+"state": "GJ"
+},
+{
+"name": "Rajkot",
+"state": "GJ"
+},
+{
+"name": "Kutch",
+"state": "GJ"
+},
+{
+"name": "Dwarka",
+"state": "GJ"
+},
+{
+"name": "Somnath",
+"state": "GJ"
+},
+{
+"name": "Lucknow",
+"state": "UP"
+},
+{
+"name": "Varanasi",
+"state": "UP"
+},
+{
+"name": "Agra",
+"state": "UP"
+},
+{
+"name": "Prayagraj",
+"state": "UP"
+},
+{
+"name": "Ayodhya",
+"state": "UP"
+},
+{
+"name": "Mathura",
+"state": "UP"
+},
+{
+"name": "Vrindavan",
+"state": "UP"
+},
+{
+"name": "Noida",
+"state": "UP"
+},
+{
+"name": "Ghaziabad",
+"state": "UP"
+},
+{
+"name": "Kanpur",
+"state": "UP"
+},
+{
+"name": "Gurugram",
+"state": "HR"
+},
+{
+"name": "Faridabad",
+"state": "HR"
+},
+{
+"name": "Panchkula",
+"state": "HR"
+},
+{
+"name": "Chandigarh",
+"state": "CH"
+},
+{
+"name": "Amritsar",
+"state": "PB"
+},
+{
+"name": "Ludhiana",
+"state": "PB"
+},
+{
+"name": "Jalandhar",
+"state": "PB"
+},
+{
+"name": "Dehradun",
+"state": "UK"
+},
+{
+"name": "Haridwar",
+"state": "UK"
+},
+{
+"name": "Almora",
+"state": "UK"
+},
+{
+"name": "Ranikhet",
+"state": "UK"
+},
+{
+"name": "Chopta",
+"state": "UK"
+},
+{
+"name": "Kasauli",
+"state": "HP"
+},
+{
+"name": "Dalhousie",
+"state": "HP"
+},
+{
+"name": "Bir",
+"state": "HP"
+},
+{
+"name": "Kullu",
+"state": "HP"
+},
+{
+"name": "Chamba",
+"state": "HP"
+},
+{
+"name": "Jibhi",
+"state": "HP"
+},
+{
+"name": "Tirthan Valley",
+"state": "HP"
+},
+{
+"name": "Mcleodganj",
+"state": "HP"
+},
+{
+"name": "Jammu",
+"state": "JK"
+},
+{
+"name": "Bhopal",
+"state": "MP"
+},
+{
+"name": "Indore",
+"state": "MP"
+},
+{
+"name": "Gwalior",
+"state": "MP"
+},
+{
+"name": "Ujjain",
+"state": "MP"
+},
+{
+"name": "Khajuraho",
+"state": "MP"
+},
+{
+"name": "Pachmarhi",
+"state": "MP"
+},
+{
+"name": "Orchha",
+"state": "MP"
+},
+{
+"name": "Raipur",
+"state": "CG"
+},
+{
+"name": "Bhubaneswar",
+"state": "OD"
+},
+{
+"name": "Puri",
+"state": "OD"
+},
+{
+"name": "Konark",
+"state": "OD"
+},
+{
+"name": "Patna",
+"state": "BR"
+},
+{
+"name": "Bodh Gaya",
+"state": "BR"
+},
+{
+"name": "Ranchi",
+"state": "JH"
+},
+{
+"name": "Guwahati",
+"state": "AS"
+},
+{
+"name": "Kaziranga",
+"state": "AS"
+},
+{
+"name": "Jorhat",
+"state": "AS"
+},
+{
+"name": "Majuli",
+"state": "AS"
+},
+{
+"name": "Tawang",
+"state": "AR"
+},
+{
+"name": "Ziro",
+"state": "AR"
+},
+{
+"name": "Imphal",
+"state": "MN"
+},
+{
+"name": "Kohima",
+"state": "NL"
+},
+{
+"name": "Aizawl",
+"state": "MZ"
+},
+{
+"name": "Agartala",
+"state": "TR"
+},
+{
+"name": "Thiruvananthapuram",
+"state": "KL"
+},
+{
+"name": "Kochi",
+"state": "KL"
+},
+{
+"name": "Kozhikode",
+"state": "KL"
+},
+{
+"name": "Kovalam",
+"state": "KL"
+},
+{
+"name": "Kumarakom",
+"state": "KL"
+},
+{
+"name": "Panaji",
+"state": "GA"
+},
+{
+"name": "Margao",
+"state": "GA"
+},
+{
+"name": "Port Blair",
+"state": "AN"
+},
+{
+"name": "Havelock Island",
+"state": "AN"
+},
+{
+"name": "Neil Island",
+"state": "AN"
+},
+{
+"name": "Ajmer",
+"state": "RJ"
+},
+{
+"name": "Bikaner",
+"state": "RJ"
+},
+{
+"name": "Chittorgarh",
+"state": "RJ"
+},
+{
+"name": "Ranthambore",
+"state": "RJ"
+},
+{
+"name": "Bundi",
+"state": "RJ"
+},
+{
+"name": "Daman",
+"state": "DH"
+},
+{
+"name": "Diu",
+"state": "DH"
+},
+{
+"name": "Kavaratti",
+"state": "LD"
+},
+{
+"name": "Kalka",
+"state": "HR"
+},
+{
+"name": "Pondicherry",
+"state": "PY"
+},
+{
+"name": "Thanjavur",
+"state": "TN"
+},
+{
+"name": "Yercaud",
+"state": "TN"
+},
+{
+"name": "Alibaug",
+"state": "MH"
+},
+{
+"name": "Ratnagiri",
+"state": "MH"
+},
+{
+"name": "Kolhapur",
+"state": "MH"
+},
+{
+"name": "Shirdi",
+"state": "MH"
+},
+{
+"name": "Nainital",
+"state": "UK"
+}
+]

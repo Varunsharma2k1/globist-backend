@@ -10,6 +10,8 @@ const rateLimit = require('../../shared/middleware/rateLimit');
 const { asyncHandler } = require('../../shared/http');
 const sessions = require('./session.service');
 const mailer = require('../../integrations/email'); // module object so tests can stub sendEmail
+const logger = require('../../infra/logger');
+const { resetCodeEmail, passwordChangedEmail } = require('./authEmails');
 
 // Brute-force protection: per IP, plus per account for password login.
 const limitIp = rateLimit({ name: 'auth', max: env.rateLimit.authMax });
@@ -120,7 +122,8 @@ router.post('/login', limitIp, limitAccount, async (req, res, next) => {
 });
 
 // ── Password reset (emailed 6-digit code) ───────────────────────────
-const RESET_TTL_MS = 10 * 60 * 1000;
+const RESET_TTL_MIN = 10;
+const RESET_TTL_MS = RESET_TTL_MIN * 60 * 1000;
 const RESET_MAX_ATTEMPTS = 5;
 const resetHash = (userId, code) =>
   crypto.createHmac('sha256', env.auth.jwtSecret).update(`${userId}:${code}`).digest('hex');
@@ -132,36 +135,39 @@ const limitResetEmail = rateLimit({
 });
 
 // POST /api/auth/password/forgot  { email }
-// Always the same reply, whether or not the account exists.
+// Always the same reply, at the same speed, whether or not the account
+// exists: the reply goes out first, and the lookup + email happen after.
+// (Awaiting them let response time, or an email failure, reveal which
+// emails are registered.)
 router.post(
   '/password/forgot',
   limitIp,
   limitResetEmail,
-  asyncHandler(async (req, res) => {
+  (req, res) => {
     const email = emailOf(req.body);
-    const reply = { message: 'If an account exists for this email, we sent a 6-digit code. It expires in 10 minutes.' };
-    if (!EMAIL_RE.test(email)) return res.json(reply);
-
-    const user = await User.findOne({ email });
-    if (user) {
-      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-      user.passwordReset = {
-        codeHash: resetHash(user._id, code),
-        expiresAt: new Date(Date.now() + RESET_TTL_MS),
-        attempts: 0,
-      };
-      await user.save();
-      await mailer.sendEmail({
-        to: user.email,
-        subject: 'Your Triptape password reset code',
-        text:
-          `Your Triptape code is ${code}. It expires in 10 minutes.\n\n` +
-          "If you didn't ask to reset your password, ignore this email — your account is safe.",
-      });
-    }
-    res.json(reply);
-  })
+    res.json({
+      message: `If an account exists for this email, we sent a 6-digit code. It expires in ${RESET_TTL_MIN} minutes.`,
+    });
+    if (!EMAIL_RE.test(email)) return;
+    sendResetCode(email).catch((err) =>
+      logger.error('[auth] reset code not sent', { error: err.message }) // never log the email or code
+    );
+  }
 );
+
+/** Makes a fresh code for this email's account (if any) and emails it. */
+async function sendResetCode(email) {
+  const user = await User.findOne({ email });
+  if (!user) return;
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  user.passwordReset = {
+    codeHash: resetHash(user._id, code),
+    expiresAt: new Date(Date.now() + RESET_TTL_MS),
+    attempts: 0,
+  };
+  await user.save();
+  await mailer.sendEmail({ to: user.email, ...resetCodeEmail({ code, minutes: RESET_TTL_MIN }) });
+}
 
 // POST /api/auth/password/reset  { email, code, newPassword }
 // Sets the new password, signs out EVERY device, and signs this one in.
@@ -201,6 +207,11 @@ router.post(
     await user.save();
     await sessions.revokeAllForUser(user._id, { reason: 'password_changed' });
     res.json(await startSession(user, req));
+    // Heads-up to the inbox, so a takeover doesn't go unnoticed. After the
+    // reply: a slow or failed email never blocks signing in.
+    mailer
+      .sendEmail({ to: user.email, ...passwordChangedEmail() })
+      .catch((err) => logger.error('[auth] password-changed email not sent', { error: err.message }));
   })
 );
 
@@ -228,6 +239,9 @@ router.post(
       reason: 'password_changed',
     });
     res.json({ message: 'Password updated', otherDevicesSignedOut: signedOut });
+    mailer
+      .sendEmail({ to: user.email, ...passwordChangedEmail() })
+      .catch((err) => logger.error('[auth] password-changed email not sent', { error: err.message }));
   })
 );
 

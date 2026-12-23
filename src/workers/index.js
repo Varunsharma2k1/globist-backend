@@ -19,6 +19,9 @@ const { flushCounters } = require('../modules/engagement/engagement.service');
 const payments = require('../modules/payments/payments.service');
 const bookings = require('../modules/booking/booking.service');
 const ratings = require('../modules/reviews/ratings.service');
+const stays = require('../modules/stays/stays.public');
+const stayRefunds = require('../modules/stays/stays.refunds');
+const stayPayments = require('../modules/stays/stays.payments');
 const hubNews = require('../modules/regionHub/hubNews/newsJob');
 const dailyAi = require('../modules/daily/ai/dailyJob');
 const heartbeat = require('./heartbeat');
@@ -42,6 +45,9 @@ async function processCountersJob() {
   const flushed = await flushCounters();
   const expired = await payments.expireStaleHolds();
   const completed = await bookings.completeFinishedTrips();
+  await stays.completeFinished().catch((e) => logger.warn('complete finished stays failed', { err: e.message }));
+  await stayPayments.expireStale().catch((e) => logger.warn('expire stay holds failed', { err: e.message }));
+  await stayRefunds.settle().catch((e) => logger.warn('stay refunds failed', { err: e.message }));
   const nudged = await ratings.nudgeFinishedTrips();
   await bookings.refreshNextDepartures();
   await heartbeat.beat().catch(() => {}); // "the worker is alive", for /api/health/deps

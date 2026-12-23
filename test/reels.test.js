@@ -139,3 +139,122 @@ test('"Sound off" tapes: saved as muted, and the transcoder drops the audio', as
   assert.deepEqual(audioArgs(true), ['-an']); // no audio track at all
   assert.ok(audioArgs(false).includes('aac'));
 });
+
+// Hostels & stays: a tape is tagged from a stay booking with the same rules as a trip.
+const { StayBooking } = require('../src/modules/stays/stay.models');
+const istDay = (offset) => new Date(Date.now() + 5.5 * 3600000 + offset * 86400000).toISOString().slice(0, 10);
+async function stayBookingFor(userId, agency, { status = 'confirmed', checkOut = istDay(-1), stay = oid() } = {}) {
+  const doc = new StayBooking({
+    user: userId,
+    stay,
+    agency,
+    room: oid(),
+    units: 1,
+    guests: 1,
+    checkIn: istDay(-3),
+    checkOut,
+    nights: 2,
+    baseAmount: 1600,
+    status,
+  });
+  await doc.save({ validateBeforeSave: false });
+  return doc;
+}
+
+test('stay tapes: tagged from your own finished stay, once; agency and stay come from the booking', async () => {
+  const me = await newUser();
+  const agency = oid();
+  const stay = oid();
+  const booking = await stayBookingFor(me.user._id, agency, { stay });
+  const { status, data } = await post(me.token, { stayBookingId: String(booking._id), agencyId: String(oid()) });
+  assert.equal(status, 201);
+  assert.equal(data.isAffiliate, true);
+  const saved = await Reel.findById(data._id).lean();
+  assert.equal(String(saved.agency), String(agency));
+  assert.equal(String(saved.stay), String(stay));
+  assert.equal(String(saved.stayBooking), String(booking._id));
+  assert.equal((await post(me.token, { stayBookingId: String(booking._id) })).status, 409); // one per stay
+
+  // Shows on the stay's page and on the host's page.
+  const onStay = (await call('GET', `/reels/stay/${stay}`)).data;
+  assert.equal(onStay.length, 1);
+  assert.equal(onStay[0].stayBooking, undefined); // whose booking it was is never public
+  assert.equal((await call('GET', `/reels/agency/${agency}`)).data.length, 1);
+  // My stays knows it's done and what it earned.
+  const mine = await call('GET', `/stays/bookings/${booking._id}`, null, me.token);
+  assert.equal(mine.status, 200);
+  assert.equal(mine.data.tape.posted, true);
+  assert.equal(mine.data.tape.open, true);
+  assert.ok(mine.data.tape.reward >= 0);
+  assert.equal(mine.data.rewards, undefined);
+});
+
+test("stay tapes: not someone else's, not cancelled, not before checkout, not with a trip too", async () => {
+  const me = await newUser();
+  const other = await newUser();
+  const theirs = await stayBookingFor(other.user._id, oid());
+  assert.equal((await post(me.token, { stayBookingId: String(theirs._id) })).status, 403);
+  const cancelled = await stayBookingFor(me.user._id, oid(), { status: 'cancelled' });
+  assert.equal((await post(me.token, { stayBookingId: String(cancelled._id) })).status, 409);
+  const upcoming = await stayBookingFor(me.user._id, oid(), { checkOut: istDay(3) });
+  const early = await post(me.token, { stayBookingId: String(upcoming._id) });
+  assert.equal(early.status, 409);
+  assert.equal(early.data.code, 'TRIP_NOT_FINISHED');
+  const today = await stayBookingFor(me.user._id, oid(), { checkOut: istDay(0) }); // checkout day: allowed
+  assert.equal((await post(me.token, { stayBookingId: String(today._id) })).status, 201);
+  const trip = await bookingFor(me.user._id, oid());
+  const finished = await stayBookingFor(me.user._id, oid());
+  const both = await post(me.token, { bookingId: String(trip._id), stayBookingId: String(finished._id) });
+  assert.equal(both.status, 400);
+  assert.equal((await post(me.token, { stayBookingId: { $ne: null } })).status, 400); // injection attempt rejected
+});
+
+test('stays whose checkout day has come are marked completed by the maintenance job', async () => {
+  const me = await newUser();
+  const past = await stayBookingFor(me.user._id, oid());
+  const future = await stayBookingFor(me.user._id, oid(), { checkOut: istDay(4) });
+  await require('../src/modules/stays/stays.public').completeFinished();
+  assert.equal((await StayBooking.findById(past._id).lean()).status, 'completed');
+  assert.equal((await StayBooking.findById(future._id).lean()).status, 'confirmed');
+});
+
+test('delete my tape: owner only; gone from DB, likes, comments, feed and storage; the booking stays used', async () => {
+  const storage = require('../src/infra/storage');
+  const Like = require('../src/modules/reels/like.model');
+  const Comment = require('../src/modules/reels/comment.model');
+  const me = await newUser();
+  const other = await newUser();
+  const booking = await bookingFor(me.user._id, oid());
+  const { data: reel } = await post(me.token, { bookingId: String(booking._id) });
+  // Files as the upload pipeline leaves them: processed copies + the original upload.
+  const rawKey = `reels/${me.user._id}/orig-${reel._id}.mp4`;
+  await Reel.updateOne({ _id: reel._id }, { rawKey });
+  await storage.putObject({ key: `reels/${reel._id}/abc/1080p.mp4`, body: 'v', bucket: 'media' });
+  await storage.putObject({ key: `reels/${reel._id}/abc/thumb.jpg`, body: 't', bucket: 'media' });
+  await storage.putObject({ key: rawKey, body: 'r', bucket: 'raw' });
+  await call('PUT', `/reels/${reel._id}/like`, null, other.token);
+  await call('POST', `/reels/${reel._id}/comments`, { text: 'Lovely!' }, other.token);
+  assert.ok(await Like.exists({ reel: reel._id }));
+  assert.ok(await Comment.exists({ reel: reel._id }));
+
+  // Not yours: same answer as a missing tape, and nothing is touched.
+  assert.equal((await call('DELETE', `/reels/${reel._id}`, null, other.token)).status, 404);
+  assert.equal((await call('DELETE', `/reels/${reel._id}`)).status, 401);
+  assert.ok(await Reel.exists({ _id: reel._id }));
+
+  const res = await call('DELETE', `/reels/${reel._id}`, null, me.token);
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(await Reel.exists({ _id: reel._id }), null);
+  assert.equal(await Like.exists({ reel: reel._id }), null);
+  assert.equal(await Comment.exists({ reel: reel._id }), null);
+  assert.deepEqual(await storage.listKeys({ prefix: `reels/${reel._id}/`, bucket: 'media' }), []);
+  assert.equal(await storage.exists({ key: rawKey, bucket: 'raw' }), false);
+  assert.equal((await call('GET', `/reels/${reel._id}`)).status, 404);
+  assert.equal((await call('DELETE', `/reels/${reel._id}`, null, me.token)).status, 404, 'already gone');
+
+  // The trip's tag (and its reward) was used once: a new tape can't be tagged to it again.
+  const again = await post(me.token, { bookingId: String(booking._id) });
+  assert.equal(again.status, 409);
+  assert.equal(again.data.code, 'BOOKING_ALREADY_TAGGED');
+  assert.equal((await post(me.token)).status, 201, 'plain posts still fine');
+});

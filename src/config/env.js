@@ -98,6 +98,13 @@ const env = {
   transcodeHls: bool('TRANSCODE_HLS', false),
 
   // ── Third-party ──────────────────────────────────────────────
+  // Online payment. Stays: off = instant booking with nothing charged online
+  // (today); on = booking holds the beds until paid (Razorpay, or a mock
+  // order without keys). The app reads these from GET /api/payments/config.
+  payments: {
+    staysOnline: bool('STAYS_PAY_ONLINE', false),
+    holdMinutes: num('PAYMENT_HOLD_MINUTES', 10),
+  },
   razorpay: {
     keyId: str('RAZORPAY_KEY_ID'),
     keySecret: str('RAZORPAY_KEY_SECRET'),
@@ -113,11 +120,26 @@ const env = {
     msg91OtpTemplateId: str('MSG91_OTP_TEMPLATE_ID'),
     senderId: str('MSG91_SENDER_ID', 'TRPTPE'),
   },
+  // Business partner payout KYC (PAN + bank account checks) via Cashfree
+  // Secure ID. Unset = no checks: details are saved for a manual review.
+  kyc: {
+    cashfreeClientId: str('CASHFREE_CLIENT_ID'),
+    cashfreeClientSecret: str('CASHFREE_CLIENT_SECRET'),
+    cashfreeEnv: str('CASHFREE_ENV', 'sandbox'), // sandbox | production
+    // Keys the PAN/account hashes. Set once and never change it.
+    hashSecret: str('KYC_HASH_SECRET'),
+  },
   email: {
+    // Free option first: any SMTP server (Gmail app password, Brevo, …).
+    smtpHost: str('SMTP_HOST'),
+    smtpPort: num('SMTP_PORT', 587),
+    smtpUser: str('SMTP_USER'),
+    smtpPass: str('SMTP_PASS'),
+    // Amazon SES (optional, used only when SMTP isn't set).
     sesRegion: str('SES_REGION', 'ap-south-1'),
     accessKeyId: str('AWS_ACCESS_KEY_ID'),
     secretAccessKey: str('AWS_SECRET_ACCESS_KEY'),
-    from: str('EMAIL_FROM', 'Triptape <no-reply@triptape.app>'),
+    from: str('EMAIL_FROM', 'TripTape <no-reply@triptape.app>'),
   },
   maps: { googleApiKey: str('GOOGLE_MAPS_API_KEY') },
 
@@ -189,7 +211,11 @@ env.features = {
   razorpay: Boolean(env.razorpay.keyId && env.razorpay.keySecret),
   fcm: Boolean(env.fcm.serviceAccountPath || env.fcm.serviceAccountBase64),
   sms: Boolean(env.sms.msg91AuthKey),
-  email: Boolean(env.email.accessKeyId && env.email.secretAccessKey),
+  kyc: Boolean(env.kyc.cashfreeClientId && env.kyc.cashfreeClientSecret),
+  email: Boolean(
+    (env.email.smtpHost && env.email.smtpUser && env.email.smtpPass) ||
+      (env.email.accessKeyId && env.email.secretAccessKey)
+  ),
   maps: Boolean(env.maps.googleApiKey),
   sentry: Boolean(env.sentry.dsn),
   posthog: Boolean(env.posthog.apiKey),
@@ -201,6 +227,10 @@ if (isProd) {
   else if (env.auth.jwtSecret.length < 32) problems.push('JWT_SECRET must be at least 32 characters');
   if (!env.mongo.uri) problems.push('MONGO_URI must be set (in-memory DB is dev-only)');
   if (problems.length) throw new Error(`[env] Production misconfigured:\n - ${problems.join('\n - ')}`);
+  // Not fatal (the app runs), but password reset codes can't be delivered.
+  if (!env.features.email) {
+    console.warn('[env] Email is not configured (SMTP_* or SES): password reset and email codes will fail');
+  }
 }
 
 module.exports = env;

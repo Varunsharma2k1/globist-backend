@@ -4,7 +4,11 @@ const reelSchema = new mongoose.Schema(
   {
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     agency: { type: mongoose.Schema.Types.ObjectId, ref: 'Agency' },
+    agencyCode: { type: String }, // partner ID of the tagged business (Agency.code)
     booking: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking' },
+    // A tape from a hostel/stay: the stay it shows and the stay booking that earned the tag.
+    stay: { type: mongoose.Schema.Types.ObjectId, ref: 'Stay' },
+    stayBooking: { type: mongoose.Schema.Types.ObjectId, ref: 'StayBooking' },
     caption: { type: String, default: '' },
     tags: [{ type: String }],
     location: { type: String, default: '' },
@@ -53,12 +57,16 @@ reelSchema.index({ locationKey: 1, createdAt: -1, _id: -1 });
 // collection and sorts it in memory (that gets slower with every new reel).
 //   feed (newest first, playable only) → status + createdAt + _id (the cursor)
 //   a person's tapes (profile, /mine)  → user + createdAt
-//   an agency's tapes                  → agency + createdAt
+//   an agency's tapes                  → agency + createdAt (trip and stay tapes)
 //   trending (most liked)              → status + likes
 reelSchema.index({ status: 1, createdAt: -1, _id: -1 });
 reelSchema.index({ user: 1, createdAt: -1 });
 reelSchema.index({ agency: 1, createdAt: -1 });
 reelSchema.index({ status: 1, likes: -1 });
+//   a stay's guest tapes                → stay + createdAt (only stay tapes indexed)
+//   "already posted for this stay?"     → stayBooking
+reelSchema.index({ stay: 1, createdAt: -1 }, { partialFilterExpression: { stay: { $type: 'objectId' } } });
+reelSchema.index({ stayBooking: 1 }, { partialFilterExpression: { stayBooking: { $type: 'objectId' } } });
 // One tape per uploaded file: a retried "post" finds the tape it already
 // made (see POST /api/media/reels). Only reels with a rawKey are indexed.
 reelSchema.index({ rawKey: 1 }, { unique: true, partialFilterExpression: { rawKey: { $type: 'string' } } });

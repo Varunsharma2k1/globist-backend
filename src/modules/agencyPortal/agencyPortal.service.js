@@ -17,6 +17,7 @@ const User = require('../users/user.model');
 const notifications = require('../notifications/notifications.service');
 const seatBank = require('../booking/seats');
 const { undoRewards } = require('../booking/booking.service');
+const payout = require('./payout.service');
 
 const PRIVATE_FIELDS = '+phone +gstin';
 
@@ -38,14 +39,43 @@ async function refreshStartingPrice(agencyId) {
 }
 
 /** Create the agency page on first save, update it afterwards. */
+/** Business names are unique (ignoring case, spaces and punctuation). */
+async function assertNameFree(name, myId) {
+  const key = Agency.nameKeyOf(name);
+  const others = { _id: { $ne: myId } };
+  const taken =
+    (key && (await Agency.exists({ nameKey: key, ...others }))) ||
+    // Older pages saved before nameKey existed: exact name, any case.
+    (await Agency.findOne({ name: name.trim(), ...others })
+      .collation({ locale: 'en', strength: 2 })
+      .select('_id')
+      .lean());
+  if (taken) {
+    throw new HttpError(409, 'A business with this name is already on TripTape. Try another name', 'NAME_TAKEN');
+  }
+}
+
+/** Saves, retrying if a freshly made partner ID happens to be taken already. */
+async function saveWithCode(agency) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await agency.save();
+    } catch (err) {
+      if (err.code !== 11000 || !err.keyPattern?.code || attempt >= 3) throw err;
+      agency.code = undefined; // pre-validate makes a new one
+    }
+  }
+}
+
 async function saveProfile(user, fields) {
   let agency = await myAgency(user);
+  if (fields.name !== undefined) await assertNameFree(fields.name, agency?._id);
   if (!agency) {
     agency = new Agency({ ...fields, owner: user._id, isVerified: false, submittedAt: new Date() });
   } else {
     agency.set(fields);
   }
-  await agency.save();
+  await saveWithCode(agency);
   await catalog.clear();
   return agency;
 }
@@ -55,6 +85,7 @@ const ACTIVE = ['pending', 'confirmed'];
 async function dashboard(user) {
   const agency = await myAgency(user);
   if (!agency) return { agency: null, stats: null };
+  if (!agency.code) await saveWithCode(agency); // older pages get their partner ID now
   const now = new Date();
   const [trips, upcoming, earned, verifiedTapes] = await Promise.all([
     Trip.aggregate([{ $match: { agency: agency._id } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
@@ -69,8 +100,12 @@ async function dashboard(user) {
     Reel.countDocuments({ agency: agency._id, postedByAgency: { $ne: true } }),
   ]);
   const byStatus = Object.fromEntries(trips.map((t) => [t._id || 'live', t.n]));
+  const stays = (agency.kinds || []).includes('stays') ? await stayStats(agency._id) : null;
   return {
     agency,
+    kinds: agency.kinds?.length ? agency.kinds : ['trips'],
+    stays,
+    payout: payout.summary(agency),
     stats: {
       liveTrips: byStatus.live || 0,
       draftTrips: (byStatus.draft || 0) + (byStatus.paused || 0),
@@ -82,6 +117,31 @@ async function dashboard(user) {
       rating: agency.rating,
       reviewCount: agency.reviewCount,
     },
+  };
+}
+
+/** Stays numbers for the dashboard (business partners with stays on). */
+async function stayStats(agencyId) {
+  const { Stay, StayBooking } = require('../stays/stay.models'); // lazy: stays depends on this module
+  const today = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+  const [byStatus, upcoming, earned] = await Promise.all([
+    Stay.aggregate([{ $match: { agency: agencyId } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
+    StayBooking.aggregate([
+      { $match: { agency: agencyId, status: 'confirmed', checkOut: { $gt: today } } },
+      { $group: { _id: null, bookings: { $sum: 1 }, guests: { $sum: '$guests' } } },
+    ]),
+    StayBooking.aggregate([
+      { $match: { agency: agencyId, status: { $ne: 'cancelled' } } },
+      { $group: { _id: null, total: { $sum: '$totalAmount' } } },
+    ]),
+  ]);
+  const n = Object.fromEntries(byStatus.map((x) => [x._id, x.n]));
+  return {
+    liveStays: n.live || 0,
+    draftStays: (n.draft || 0) + (n.paused || 0),
+    upcomingBookings: upcoming[0]?.bookings || 0,
+    upcomingGuests: upcoming[0]?.guests || 0,
+    totalRevenue: earned[0]?.total || 0,
   };
 }
 
@@ -117,13 +177,7 @@ async function getTrip(user, tripId) {
 }
 
 function assertCanGoLive(agency, status) {
-  if (status === 'live' && !agency.isVerified) {
-    throw new HttpError(
-      403,
-      'You can publish trips once your agency is verified. Save it as a draft for now.',
-      'AGENCY_NOT_VERIFIED'
-    );
-  }
+  if (status === 'live') payout.assertPublishable(agency, 'trips');
 }
 
 /**

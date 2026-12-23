@@ -107,6 +107,10 @@ async function start(planId, userId, body = {}) {
   const hours = HOURS.includes(Number(body.hours)) ? Number(body.hours) : 24;
   const q = typeof body.question === 'string' ? body.question.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
   await closeExpired([plan._id]);
+  // Checked up front; the unique index still catches two owners racing.
+  if (await PlanPoll.exists({ plan: plan._id, status: 'open' })) {
+    throw new HttpError(409, 'A vote is already open in this plan');
+  }
   let poll;
   try {
     poll = await PlanPoll.create({

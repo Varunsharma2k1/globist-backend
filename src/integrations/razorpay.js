@@ -54,10 +54,11 @@ function verifyCheckout({ orderId, paymentId, signature }) {
   return safeEqual(expected, signature);
 }
 
-async function refund(paymentId, amountPaise) {
+/** Refunds a captured payment (all of it, or amountPaise). Without keys: a mock refund, settled at once. */
+async function refund(paymentId, amountPaise, notes) {
   const c = getClient();
-  if (!c) return { id: `rfnd_mock_${Date.now()}`, mock: true };
-  return c.payments.refund(paymentId, amountPaise ? { amount: amountPaise } : {});
+  if (!c) return { id: `rfnd_mock_${crypto.randomBytes(6).toString('hex')}`, status: 'processed', mock: true };
+  return c.payments.refund(paymentId, { ...(amountPaise ? { amount: amountPaise } : {}), ...(notes ? { notes } : {}) });
 }
 
 module.exports = { createOrder, verifyWebhook, verifyCheckout, refund, publicKeyId: () => env.razorpay.keyId || null };

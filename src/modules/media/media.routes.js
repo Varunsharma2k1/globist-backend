@@ -129,7 +129,7 @@ router.post(
   rateLimit({ name: 'post-reel', max: 20 }),
   asyncHandler(async (req, res) => {
     // agencyId / isAffiliate from the client are ignored: tagging comes only from a verified booking.
-    const { key, caption, tags, location, bookingId, imageType, musicTitle, muted } = req.body || {};
+    const { key, caption, tags, location, bookingId, stayBookingId, imageType, musicTitle, muted } = req.body || {};
     if (typeof key !== 'string' || !key.startsWith(`reels/${req.user._id}/`))
       throw new HttpError(400, 'Invalid upload key');
 
@@ -138,7 +138,7 @@ router.post(
 
     if (!(await storage.exists({ key, bucket: 'raw' })))
       throw new HttpError(400, 'Upload not found — PUT the file first');
-    const affiliation = await resolveAffiliation(req.user, bookingId);
+    const affiliation = await resolveAffiliation(req.user, bookingId, stayBookingId);
 
     let reel;
     try {

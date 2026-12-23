@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const Booking = require('./booking.model');
 const Trip = require('../trips/trip.model');
+const Agency = require('../trips/agency.model');
 const User = require('../users/user.model');
 const Referral = require('../users/referral.model');
 const { auth } = require('../../shared/middleware/auth');
@@ -107,6 +108,7 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
       user: req.user._id,
       trip: trip._id,
       agency: trip.agency._id,
+      agencyCode: await Agency.codeFor(trip.agency),
       checkIn: start,
       checkOut: end,
       adults: numAdults,
@@ -195,7 +197,7 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
 
     const populatedBooking = await Booking.findById(booking._id)
       .populate({ path: 'trip', populate: { path: 'region', select: 'name' } })
-      .populate('agency', 'name location');
+      .populate('agency', 'name location code');
 
     res.status(201).json(populatedBooking);
   } catch (error) {
@@ -246,7 +248,7 @@ router.get('/', auth, async (req, res, next) => {
 
     let query = Booking.find(filter)
       .populate({ path: 'trip', populate: { path: 'region', select: 'name' } })
-      .populate('agency', 'name location imageType isVerified')
+      .populate('agency', 'name location imageType isVerified code')
       .populate('companions.user', 'name avatar')
       .sort({ _id: -1 });
     if (paged) query = query.limit(limit + 1);
@@ -267,7 +269,7 @@ router.get('/:id', auth, async (req, res, next) => {
   try {
     const booking = await Booking.findOne({ _id: req.params.id, user: req.user._id })
       .populate({ path: 'trip', populate: { path: 'region', select: 'name' } })
-      .populate('agency', 'name location imageType rating');
+      .populate('agency', 'name location imageType rating code');
 
     if (!booking) {
       return res.status(404).json({ message: 'Booking not found' });
