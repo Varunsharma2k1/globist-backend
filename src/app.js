@@ -12,6 +12,7 @@ const rateLimit = require('./shared/middleware/rateLimit');
 const sanitize = require('./shared/middleware/sanitize');
 const errorHandler = require('./shared/middleware/errorHandler');
 const modules = require('./modules');
+const apiStats = require('./modules/admin/apiStats');
 const { webhookRouter } = require('./modules/payments/payments.routes');
 
 const app = express();
@@ -19,6 +20,7 @@ app.set('trust proxy', 1); // behind Cloudflare / ALB
 app.disable('x-powered-by');
 
 app.use(requestId);
+app.use('/api', apiStats.middleware); // request counts for the admin area
 // Security headers (HSTS, nosniff, frame-deny, ...). The API serves no HTML, so no CSP needed.
 app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(cors({ origin: env.corsOrigins, credentials: true }));

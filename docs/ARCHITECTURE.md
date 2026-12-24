@@ -67,6 +67,7 @@ Each module can be built by a different person at the same time. Fill in the own
 | `places` | Live map pins (tape counts per location; geocode cache) | `/api/places` | Mongo + geocoder | |
 | `support` | Problem reports from the app | `/api/support` | Mongo | |
 | `partners` | Contact details from the website's partner form | `/api/partners` | Mongo | |
+| `admin` | The website's admin area: reviews, numbers, API request counts | `/api/admin` | Mongo | |
 | `chat` | Chat and reel sharing (Socket.IO) | `/api/chat` + `/socket.io` | Mongo | |
 | `health` | Ops | `/api/health` | — | |
 

@@ -19,7 +19,7 @@ const seatBank = require('../booking/seats');
 const { undoRewards } = require('../booking/booking.service');
 const payout = require('./payout.service');
 
-const PRIVATE_FIELDS = '+phone +gstin';
+const PRIVATE_FIELDS = ['phone', 'gstin', ...Agency.PAYOUT_FIELDS].map((field) => `+${field}`).join(' ');
 
 const myAgency = (user) => Agency.findOne({ owner: user._id }).select(PRIVATE_FIELDS);
 
@@ -279,6 +279,7 @@ async function cancelBooking(user, bookingId) {
 }
 
 module.exports = {
+  refreshStartingPrice,
   myAgency,
   saveProfile,
   dashboard,
