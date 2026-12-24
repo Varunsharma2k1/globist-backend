@@ -35,6 +35,7 @@ module.exports = [
   ['/api/reviews', require('./reviews/reviews.routes')],
   ['/api/places', require('./places/places.routes')],
   ['/api/support', require('./support/support.routes')],
+  ['/api/partners', require('./partners/partners.routes')], // the website's partner form
   ['/api/communities', require('./communities/communities.routes')],
   ['/api/plans', require('./plans/plans.routes')],
   ['/api/facts', require('./daily/daily.routes').facts], // "Did you know?" on Home
