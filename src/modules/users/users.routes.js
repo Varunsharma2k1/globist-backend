@@ -8,26 +8,26 @@ const rateLimit = require('../../shared/middleware/rateLimit');
 const { asyncHandler } = require('../../shared/http');
 const follows = require('./follow.service');
 const accounts = require('./account.service');
+const usernames = require('./usernames');
 
-// Usernames: 3–30 chars, a–z, 0–9, "." and "_"; no leading/trailing or double dot.
-const USERNAME_RE = /^[a-z0-9._]{3,30}$/;
-const badDots = (u) => /^\.|\.$|\.\./.test(u);
-const cleanUsername = (raw) => (typeof raw === 'string' ? raw.trim().toLowerCase().replace(/^@/, '') : null);
+const TAKEN = { code: 'USERNAME_TAKEN', message: 'That username is taken' };
 
-// GET /api/users/username-available?u=riya.travels -> { available, message? }
+// GET /api/users/username-available?u=riya.travels -> { available, message?, suggestions? }
 // Checked while you type in Edit profile (like Instagram). Your own current
-// username counts as available. Only an indexed lookup, so it's fast.
+// username counts as available. Taken or reserved → up to 3 free ones to
+// tap instead. Indexed lookups only, so it's fast.
 router.get(
   '/username-available',
   auth,
   rateLimit({ name: 'username-check', max: 120 }),
   asyncHandler(async (req, res) => {
-    const u = cleanUsername(req.query.u);
-    if (!u || !USERNAME_RE.test(u) || badDots(u)) {
-      return res.json({ available: false, message: '3–30 letters, numbers, "." or "_"' });
-    }
-    const taken = await User.exists({ username: u, _id: { $ne: req.user._id } });
-    res.json(taken ? { available: false, message: 'That username is taken' } : { available: true });
+    const u = usernames.clean(req.query.u);
+    const bad = usernames.problem(u);
+    if (bad === usernames.RULES) return res.json({ available: false, message: bad });
+    const taken = bad || (await User.exists({ username: u, _id: { $ne: req.user._id } }));
+    if (!taken) return res.json({ available: true });
+    const suggestions = await usernames.suggest(User, u, { exceptId: req.user._id });
+    res.json({ available: false, message: bad || TAKEN.message, suggestions });
   })
 );
 
@@ -37,6 +37,14 @@ router.get('/profile', auth, async (req, res, next) => {
     const user = await User.findById(req.user._id)
       .select('-password -refreshToken -otpCode -otpExpiry -passwordReset -googleId')
       .populate('wishlist');
+    // Accounts from before usernames were given out get one now (once).
+    if (user && !user.username) {
+      const username = await usernames.makeFor(User, user.name, user._id);
+      const res1 = await User.updateOne({ _id: user._id, username: { $exists: false } }, { username }).catch((e) =>
+        usernames.isTakenError(e) ? null : Promise.reject(e)
+      );
+      if (res1?.modifiedCount) user.username = username;
+    }
     const hasPassword = Boolean(await User.exists({ _id: req.user._id, password: { $nin: [null, ''] } }));
     res.json({ ...user.toObject(), hasPassword });
   } catch (error) {
@@ -64,20 +72,13 @@ router.put('/profile', auth, async (req, res, next) => {
       updates[key] = value;
     }
     if (body.username !== undefined) {
-      // 3–30 chars: a–z, 0–9, "." and "_"; no leading/trailing or double dot.
-      const u = cleanUsername(body.username);
-      if (u === '') {
-        updates.username = undefined;
-      } else if (!u || !USERNAME_RE.test(u) || badDots(u)) {
-        return res.status(400).json({
-          code: 'INVALID_USERNAME',
-          message: 'Username: 3–30 letters, numbers, "." or "_"',
-        });
-      } else {
-        const taken = await User.exists({ username: u, _id: { $ne: req.user._id } });
-        if (taken) return res.status(409).json({ code: 'USERNAME_TAKEN', message: 'That username is taken' });
-        updates.username = u;
-      }
+      // Everyone keeps a username: it can be changed, not removed.
+      const u = usernames.clean(body.username);
+      const bad = usernames.problem(u);
+      if (bad) return res.status(400).json({ code: 'INVALID_USERNAME', message: bad });
+      const taken = await User.exists({ username: u, _id: { $ne: req.user._id } });
+      if (taken) return res.status(409).json(TAKEN);
+      updates.username = u;
     }
     if (body.website !== undefined) {
       if (typeof body.website !== 'string') return res.status(400).json({ message: 'website must be text' });
@@ -109,19 +110,16 @@ router.put('/profile', auth, async (req, res, next) => {
       updates.avatar = body.avatar;
     }
 
-    const unset = {};
-    if ('username' in updates && updates.username === undefined) {
-      delete updates.username;
-      unset.username = 1;
-    }
     const user = await User.findByIdAndUpdate(
       req.user._id,
-      { $set: updates, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+      { $set: updates },
       { new: true, runValidators: true }
     ).select('-password -refreshToken -otpCode -otpExpiry -passwordReset -googleId');
 
     res.json(user);
   } catch (error) {
+    // Someone saved the same username a split second earlier (unique index).
+    if (usernames.isTakenError(error)) return res.status(409).json(TAKEN);
     next(error);
   }
 });

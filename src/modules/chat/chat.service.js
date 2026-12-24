@@ -14,6 +14,21 @@ const User = require('../users/user.model');
 const Agency = require('../trips/agency.model');
 const Reel = require('../reels/reel.model');
 const notifications = require('../notifications/notifications.service');
+const { loadTripCards, loadStayCards } = require('./sharedCards');
+const storage = require('../../infra/storage');
+const logger = require('../../infra/logger');
+
+// Chat photos: `chat/<senderId>/<random>.<ext>` in the private bucket.
+const CHAT_PHOTO = /^chat\/([a-f0-9]{24})\/[a-f0-9]{24}\.(jpg|png|webp)$/;
+const PHOTO_LINK_TTL_SEC = 24 * 3600; // the app refreshes links when it reloads the chat
+const dimension = (v) => (Number.isInteger(v) && v > 0 && v <= 20000 ? v : undefined);
+
+/** The photo as the app sees it: a signed link and its size; the key stays on the server. */
+async function photoView(image) {
+  if (!image?.key) return null;
+  const url = await storage.signedGetUrl({ key: image.key, bucket: 'raw', expiresIn: PHOTO_LINK_TTL_SEC });
+  return { url, width: image.width || null, height: image.height || null };
+}
 const { cache } = require('../../infra/redis');
 const env = require('../../config/env');
 
@@ -72,17 +87,30 @@ async function loadReelCards(reelIds) {
 }
 
 /**
- * Replaces each reel message's `reel` id with its card (or null if gone).
+ * Replaces each shared item's id with its card (null once it's gone):
+ * `reel`, `trip` or `stay`, per the message's kind. One query per kind.
  * Text messages pass through untouched.
  */
 async function attachReelCards(messages) {
-  const ids = messages.filter((m) => m.kind === 'reel' && m.reel).map((m) => m.reel);
-  const cards = await loadReelCards(ids);
-  return messages.map((m) => (m.kind === 'reel' ? { ...m, reel: cards.get(String(m.reel)) || null } : m));
+  const idsOf = (kind) => messages.filter((m) => m.kind === kind && m[kind]).map((m) => m[kind]);
+  const [reels, trips, stays] = await Promise.all([
+    loadReelCards(idsOf('reel')),
+    loadTripCards(idsOf('trip')),
+    loadStayCards(idsOf('stay')),
+  ]);
+  const cards = { reel: reels, trip: trips, stay: stays };
+  return Promise.all(
+    messages.map(async ({ hiddenFor: _hidden, ...m }) => {
+      if (m.deletedAt) return { ...m, deleted: true };
+      if (m.kind === 'image') return { ...m, image: await photoView(m.image) };
+      return cards[m.kind] ? { ...m, [m.kind]: cards[m.kind].get(String(m[m.kind])) || null } : m;
+    })
+  );
 }
 
 /** What the inbox row and push notification say for a message. */
-const previewText = (kind, text) => (kind === 'reel' ? text || 'Shared a tape' : text);
+const SHARED_LABEL = { reel: 'Shared a tape', trip: 'Shared a trip', stay: 'Shared a stay', image: '📷 Photo' };
+const previewText = (kind, text) => text || SHARED_LABEL[kind] || '';
 
 const BUSINESS_FIELDS = 'name isVerified owner kinds';
 
@@ -297,7 +325,11 @@ async function findOrCreateConversation(meId, target) {
 async function listMessages(conversationId, userId, { before, limit } = {}) {
   await getConversationFor(conversationId, userId);
   const size = pageSize(limit, 30, 100);
-  const query = Message.find({ conversation: conversationId, ...olderThan(parseCursor(before)) })
+  const query = Message.find({
+    conversation: conversationId,
+    hiddenFor: { $ne: userId }, // "Delete for me"
+    ...olderThan(parseCursor(before)),
+  })
     .sort({ createdAt: -1, _id: -1 })
     .lean();
   const { rows, nextCursor } = await page(query, size);
@@ -309,20 +341,42 @@ async function listMessages(conversationId, userId, { before, limit } = {}) {
  * Sends a message into a conversation the sender is part of.
  *   { text }                → a normal text message
  *   { reelId, text? }       → shares a tape; text is an optional note
- * Returns { message, duplicate }; `message.reel` is the tape's card.
+ *   { tripId | stayId, text? } → shares a trip / a stay the same way
+ * Returns { message, duplicate }; the shared item comes back as its card.
  */
-async function sendMessage(conversationId, senderId, { text, clientId, reelId } = {}) {
+async function sendMessage(conversationId, senderId, { text, clientId, reelId, tripId, stayId, image } = {}) {
   const body = typeof text === 'string' ? text.trim() : '';
   if (body.length > 4000) throw httpError(400, 'Message is too long');
 
   // 1. Work out what kind of message this is, and check it's valid.
+  const given = (v) => v !== undefined && v !== null;
+  const shared = [
+    ['reel', reelId, loadReelCards, 'Tape not found'],
+    ['trip', tripId, loadTripCards, 'Trip not found'],
+    ['stay', stayId, loadStayCards, 'Stay not found'],
+  ].filter(([, id]) => given(id));
+  const hasPhoto = given(image);
+  if (shared.length + (hasPhoto ? 1 : 0) > 1) throw httpError(400, 'Share one thing at a time');
   let kind = 'text';
   let card = null;
-  if (reelId !== undefined && reelId !== null) {
-    if (!isId(reelId)) throw httpError(404, 'Tape not found');
-    card = (await loadReelCards([reelId])).get(String(reelId));
-    if (!card) throw httpError(404, 'Tape not found'); // missing or not playable
-    kind = 'reel';
+  let itemId = null;
+  if (hasPhoto) {
+    // Only a photo THIS sender uploaded for chat, and only once it's really there.
+    const key = typeof image?.key === 'string' ? image.key : '';
+    const match = CHAT_PHOTO.exec(key);
+    if (!match || match[1] !== String(senderId)) throw httpError(400, 'Add photos from the app');
+    if (!(await storage.exists({ key, bucket: 'raw' }))) {
+      throw httpError(400, 'The photo did not finish uploading. Try again.');
+    }
+    kind = 'image';
+    itemId = { key, width: dimension(image.width), height: dimension(image.height) };
+  } else if (shared.length) {
+    const [what, id, load, missing] = shared[0];
+    if (!isId(id)) throw httpError(404, missing);
+    card = (await load([String(id)])).get(String(id));
+    if (!card) throw httpError(404, missing); // missing, or not public any more
+    kind = what;
+    itemId = id;
   } else if (!body) {
     throw httpError(400, 'Message text is required');
   }
@@ -350,7 +404,7 @@ async function sendMessage(conversationId, senderId, { text, clientId, reelId } 
         sender: senderId,
         kind,
         text: body,
-        reel: kind === 'reel' ? reelId : undefined,
+        ...(kind !== 'text' ? { [kind]: itemId } : {}),
         clientId: cid,
       })
     ).toObject();
@@ -358,7 +412,9 @@ async function sendMessage(conversationId, senderId, { text, clientId, reelId } 
     if (err.code === 11000 && cid) return { message: await findDuplicate(), duplicate: true };
     throw err;
   }
-  if (kind === 'reel') message.reel = card; // the app gets the card, not a bare id
+  // The app gets the card (or the photo's signed link), not a bare id or key.
+  if (kind === 'image') message.image = await photoView(message.image);
+  else if (kind !== 'text') message[kind] = card;
 
   // 4. Update the inbox row, then tell everyone in the chat (socket + push).
   const preview = previewText(kind, body);
@@ -411,6 +467,63 @@ async function sendMessage(conversationId, senderId, { text, clientId, reelId } 
       .catch(() => {});
   }
   return { message, duplicate: false };
+}
+
+const DELETED_TEXT = 'This message was deleted';
+
+/**
+ * Deletes a message.
+ *   forEveryone: only its sender. The content is wiped for everyone (a
+ *     photo's file is removed from storage too) and "This message was
+ *     deleted" shows in its place, live on every phone.
+ *   otherwise ("Delete for me"): any message in a chat you're in; hidden only
+ *     for you (your other devices update live).
+ * Safe to repeat. → { messageId, forEveryone }
+ */
+async function deleteMessage(conversationId, userId, messageId, { forEveryone = false } = {}) {
+  const conv = await getConversationFor(conversationId, userId);
+  if (!isId(messageId)) throw httpError(404, 'Message not found');
+  const msg = await Message.findOne({ _id: messageId, conversation: conv._id }).lean();
+  if (!msg) throw httpError(404, 'Message not found');
+  const ids = { conversationId: String(conv._id), messageId: String(msg._id) };
+
+  if (!forEveryone) {
+    await Message.updateOne({ _id: msg._id }, { $addToSet: { hiddenFor: userId } });
+    emitToUser(userId, 'message:deleted', { ...ids, forEveryone: false });
+    return { messageId: ids.messageId, forEveryone: false };
+  }
+
+  if (String(msg.sender) !== String(userId)) {
+    throw httpError(403, 'You can only delete your own messages for everyone');
+  }
+  if (!msg.deletedAt) {
+    await Message.updateOne(
+      { _id: msg._id },
+      { $set: { deletedAt: new Date(), kind: 'text', text: '' }, $unset: { reel: 1, trip: 1, stay: 1, image: 1 } }
+    );
+    // A deleted photo is gone for real, not just hidden.
+    if (msg.image?.key) {
+      storage
+        .deleteKeys({ keys: [msg.image.key], bucket: 'raw' })
+        .catch((err) => logger.warn('[chat] photo not removed', { err: err.message }));
+    }
+    // It was the latest message: the inbox row says so too.
+    const wasLast =
+      conv.lastMessage?.createdAt &&
+      new Date(conv.lastMessage.createdAt).getTime() === new Date(msg.createdAt).getTime() &&
+      String(conv.lastMessage.sender) === String(msg.sender);
+    if (wasLast) {
+      await Conversation.updateOne({ _id: conv._id }, { $set: { 'lastMessage.text': DELETED_TEXT } });
+    }
+    for (const p of conv.participants) {
+      emitToUser(p._id, 'message:deleted', {
+        ...ids,
+        forEveryone: true,
+        ...(wasLast ? { lastMessageText: DELETED_TEXT } : {}),
+      });
+    }
+  }
+  return { messageId: ids.messageId, forEveryone: true };
 }
 
 async function markRead(conversationId, userId) {
@@ -468,6 +581,7 @@ const leaveRoom = (userId, room) => {
 };
 
 module.exports = {
+  deleteMessage,
   ensureGroupConversation,
   setGroupMembers,
   emitToRoom,

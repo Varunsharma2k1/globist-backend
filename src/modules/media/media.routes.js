@@ -48,7 +48,7 @@ const PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'we
  * URL, so R2 refuses a bigger file. The photo never passes through this API.
  * Returns { uploadUrl, method, headers, key, publicUrl }.
  */
-async function photoUploadTarget(req, folder, maxBytes) {
+async function photoUploadTarget(req, folder, maxBytes, { bucket = 'media' } = {}) {
   const { contentType } = req.body || {};
   const size = Number(req.body?.size);
   const ext = PHOTO_TYPES[contentType];
@@ -59,11 +59,12 @@ async function photoUploadTarget(req, folder, maxBytes) {
   const target = await storage.createUploadUrl({
     key,
     contentType,
-    bucket: 'media',
+    bucket,
     contentLength: size,
-    cacheControl: 'public, max-age=31536000, immutable', // a key never changes: cache forever
+    cacheControl: bucket === 'media' ? 'public, max-age=31536000, immutable' : 'private, max-age=86400', // a key never changes
   });
-  return { ...target, publicUrl: storage.publicUrl(key) };
+  // A private file has no public URL: the app sends the key with the message.
+  return bucket === 'media' ? { ...target, publicUrl: storage.publicUrl(key) } : target;
 }
 
 // POST /api/media/avatar-upload-url { contentType, size } -> the profile photo
@@ -100,13 +101,49 @@ router.post(
   })
 );
 
+// POST /api/media/chat-photo-upload-url { contentType, size } -> a photo for a
+// chat. PRIVATE bucket (never on the public CDN); the message carries the key
+// and everyone in the chat gets an expiring signed link (see chat.service).
+router.post(
+  '/chat-photo-upload-url',
+  auth,
+  rateLimit({ name: 'chat-photo-upload', max: 60 }),
+  asyncHandler(async (req, res) => {
+    res.json(await photoUploadTarget(req, 'chat', 10 * 1024 * 1024, { bucket: 'raw' }));
+  })
+);
+
+// Dev-only: opens a private file through a signed, expiring link (the local
+// stand-in for an R2 presigned GET; disabled once R2 is configured).
+router.get(
+  '/local-file/:bucket/*',
+  asyncHandler(async (req, res) => {
+    if (env.features.storage) throw new HttpError(404, 'Not found');
+    const bucket = req.params.bucket === 'raw' ? 'raw' : 'media';
+    const key = decodeURIComponent(req.params[0]);
+    const exp = Number(req.query.exp);
+    const sig = String(req.query.sig || '');
+    const expected = storage.localFileSignature(bucket, key, exp);
+    const valid =
+      Number.isInteger(exp) &&
+      exp > Date.now() / 1000 &&
+      sig.length === expected.length &&
+      crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+    if (!valid) throw new HttpError(403, 'Link expired');
+    const file = storage.localPath(bucket, key);
+    if (!fs.existsSync(file)) throw new HttpError(404, 'Not found');
+    res.set('Cache-Control', 'private, max-age=86400');
+    res.sendFile(file);
+  })
+);
+
 // Dev-only stand-in for the R2 presigned PUT (disabled once R2 is configured).
 router.put(
   '/local-upload/:bucket/*',
   asyncHandler(async (req, res) => {
     if (env.features.storage || env.isProd) throw new HttpError(404, 'Not found');
     const key = decodeURIComponent(req.params[0]);
-    if (!/^(reels|avatars|trips|posts)\/[a-f0-9]{24}\/[a-f0-9]{24}\.\w+$/.test(key))
+    if (!/^(reels|avatars|trips|posts|chat)\/[a-f0-9]{24}\/[a-f0-9]{24}\.\w+$/.test(key))
       throw new HttpError(400, 'Bad key');
     if (Number(req.headers['content-length'] || 0) > MAX_BYTES) throw new HttpError(413, 'File too large');
     const file = storage.localPath(req.params.bucket, key);
@@ -175,7 +212,7 @@ router.get(
     const reel = await Reel.findOne({ _id: req.params.id, user: req.user._id }).select(
       'status mediaUrl hlsUrl thumbnailUrl'
     );
-    if (!reel) throw new HttpError(404, 'Reel not found');
+    if (!reel) throw new HttpError(404, 'Tape not found');
     res.json(reel);
   })
 );

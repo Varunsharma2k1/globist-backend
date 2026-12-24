@@ -34,6 +34,9 @@ app.use(sanitize);
 app.use('/api', rateLimit({ name: 'api' }));
 
 // Local media (dev / until R2 is configured). In prod the CDN serves these.
+// The raw bucket is PRIVATE (chat photos, unprocessed uploads): never served
+// as plain files. Chat photos go out through expiring signed links instead.
+app.use('/uploads/raw', (req, res) => res.status(404).end());
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads'), { maxAge: '1d' }));
 
 for (const [mount, router] of modules) app.use(mount, router);

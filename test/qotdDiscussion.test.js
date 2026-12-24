@@ -111,18 +111,21 @@ test('@mentions: only people in the thread, only if written, and they get notifi
   const stranger = await newUser('Zed Stranger');
   const { data: q } = await call('GET', '/questions/today', null, riya.token);
   const riyaId = riya.user._id;
+  // Everyone has a @username now (given at sign-up), so tags use it.
+  const handle = riya.user.username;
+  assert.ok(handle?.startsWith('riya.kapoor'));
 
   await call('POST', `/questions/${q.id}/comments`, { text: 'Manali all the way' }, riya.token);
 
   const reply = await call(
     'POST',
     `/questions/${q.id}/comments`,
-    { text: '@Riya totally agree', mentions: [riyaId, stranger.user._id, varun.user._id] },
+    { text: `@${handle} totally agree`, mentions: [riyaId, stranger.user._id, varun.user._id] },
     varun.token
   );
   assert.equal(reply.status, 201);
   // Riya kept; the stranger (not in the thread) and yourself dropped.
-  assert.deepEqual(reply.data.mentions, [{ _id: riyaId, label: 'Riya' }]);
+  assert.deepEqual(reply.data.mentions, [{ _id: riyaId, label: handle }]);
 
   // Named in mentions but not written in the text: dropped.
   const silent = await call(
@@ -139,6 +142,6 @@ test('@mentions: only people in the thread, only if written, and they get notifi
   const mention = list.find((item) => item.type === 'qotd_mention');
   assert.ok(mention, 'Riya is notified');
   assert.equal(String(mention.question), q.id);
-  assert.equal(mention.text, '@Riya totally agree');
+  assert.equal(mention.text, `@${handle} totally agree`);
   assert.equal(list.filter((item) => item.type === 'qotd_mention').length, 1);
 });

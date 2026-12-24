@@ -57,7 +57,7 @@ const storage = require('../src/infra/storage');
           {
             ID: 'delete-originals',
             Status: 'Enabled',
-            Filter: { Prefix: '' },
+            Filter: { Prefix: 'reels/' }, // tape originals only: chat photos (chat/) are kept
             Expiration: { Days: days },
           },
           {

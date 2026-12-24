@@ -6,6 +6,10 @@ process.env.SEED_ON_EMPTY = 'false';
 process.env.MONGO_URI = '';
 process.env.REDIS_URL = '';
 process.env.RATE_LIMIT_AUTH_MAX = '1000';
+// Local disk for uploads: tests must never write to the real R2 buckets.
+for (const k of ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_ENDPOINT', 'CDN_BASE_URL']) {
+  process.env[k] = ' '; // set (so a local .env can't fill it) but blank once trimmed
+}
 
 const app = require('../src/app');
 const { connectDB, disconnectDB } = require('../src/infra/mongo');
@@ -201,4 +205,256 @@ test('tape link: the app gets a link, and the page opens the app', async () => {
 
   assert.equal((await fetch(base.replace(/\/api$/, '') + '/t/nope')).status, 404);
   assert.equal((await call('GET', '/reels/nope/link')).status, 404);
+});
+
+test('share a trip and a stay into a group chat and a 1:1: cards, hidden listings refused', async () => {
+  const Agency = require('../src/modules/trips/agency.model');
+  const Trip = require('../src/modules/trips/trip.model');
+  const { Stay } = require('../src/modules/stays/stay.models');
+  const me = await newUser('Meera');
+  const friend = await newUser('Kabir');
+  await call('POST', `/users/${friend.user._id}/follow`, null, me.token);
+
+  const ownerA = await newUser('Owner A');
+  const agency = await Agency.create({ name: `Peak ${n}`, owner: ownerA.user._id, isVerified: true });
+  const trip = await Trip.create({
+    agency: agency._id,
+    name: 'Spiti Circuit',
+    pricePerPerson: 18999,
+    duration: 7,
+    places: ['Kaza'],
+    photos: ['https://x/spiti.jpg'],
+  });
+  const stay = await Stay.create({
+    agency: agency._id,
+    name: 'Kaza Bunks',
+    location: 'Kaza, Himachal',
+    status: 'live',
+    startingPrice: 699,
+    photos: ['https://x/bunks.jpg'],
+  });
+
+  // A 1:1 by person.
+  let res = await call(
+    'POST',
+    '/chat/share',
+    { kind: 'trip', id: trip._id, userIds: [friend.user._id], text: 'this one?' },
+    me.token
+  );
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.sent.length, 1);
+  const card = res.data.sent[0].message.trip;
+  assert.equal(res.data.sent[0].message.kind, 'trip');
+  assert.equal(card.title, 'Spiti Circuit');
+  assert.equal(card.price, 18999);
+  assert.equal(card.days, 7);
+  assert.equal(card.agency.name, agency.name);
+
+  // Into an existing chat (works the same for a group plan chat: any chat I'm in).
+  const convId = res.data.sent[0].conversationId;
+  res = await call('POST', '/chat/share', { kind: 'stay', id: stay._id, conversationIds: [convId] }, me.token);
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.sent.length, 1, JSON.stringify(res.data.failed));
+  assert.equal(res.data.sent[0].message.stay.name, 'Kaza Bunks');
+  assert.equal(res.data.sent[0].message.stay.price, 699);
+
+  // The friend sees both cards in the thread, and the inbox preview.
+  const thread = (await call('GET', `/chat/conversations/${convId}/messages`, null, friend.token)).data.messages;
+  assert.deepEqual(
+    thread.map((m) => m.kind),
+    ['trip', 'stay']
+  );
+  assert.equal(thread[0].trip.title, 'Spiti Circuit');
+  const row = (await call('GET', '/chat/conversations', null, friend.token)).data.conversations.find(
+    (c) => String(c._id) === convId
+  );
+  assert.equal(row.lastMessage.text, 'Shared a stay');
+
+  // Paused later: the card turns into "unavailable" (null), never a stale price.
+  await Trip.updateOne({ _id: trip._id }, { status: 'paused' });
+  const later = (await call('GET', `/chat/conversations/${convId}/messages`, null, friend.token)).data.messages;
+  assert.equal(later[0].trip, null);
+
+  // Hidden listings can't be shared: paused trip, draft stay, unapproved business.
+  assert.equal(
+    (await call('POST', '/chat/share', { kind: 'trip', id: trip._id, conversationIds: [convId] }, me.token)).status,
+    404
+  );
+  const draft = await Stay.create({ agency: agency._id, name: 'Draft', status: 'draft' });
+  assert.equal(
+    (await call('POST', '/chat/share', { kind: 'stay', id: draft._id, conversationIds: [convId] }, me.token)).status,
+    404
+  );
+  const ownerB = await newUser('Owner B');
+  const unapproved = await Agency.create({ name: `New ${n}`, owner: ownerB.user._id, isVerified: false });
+  const hiddenTrip = await Trip.create({ agency: unapproved._id, name: 'Secret', pricePerPerson: 1, duration: 1 });
+  assert.equal(
+    (await call('POST', '/chat/share', { kind: 'trip', id: hiddenTrip._id, conversationIds: [convId] }, me.token))
+      .status,
+    404
+  );
+
+  // Bad input.
+  assert.equal((await call('POST', '/chat/share', { kind: 'trip', id: trip._id, userIds: [] })).status, 401);
+  assert.equal(
+    (await call('POST', '/chat/share', { kind: 'hotel', id: stay._id, conversationIds: [convId] }, me.token)).status,
+    400
+  );
+  // One message can't carry two things.
+  assert.equal(
+    (await call('POST', `/chat/conversations/${convId}/messages`, { tripId: trip._id, stayId: stay._id }, me.token))
+      .status,
+    400
+  );
+});
+
+test('photos in chat: private upload, signed expiring link, only your own uploads', async () => {
+  const me = await newUser('Pia');
+  const friend = await newUser('Om');
+  await call('POST', `/users/${friend.user._id}/follow`, null, me.token);
+  const conv = (await call('POST', '/chat/conversations', { userId: friend.user._id }, me.token)).data.conversation;
+
+  // 1. Upload link: private bucket, size-locked, no public URL.
+  const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
+  const target = (
+    await call('POST', '/media/chat-photo-upload-url', { contentType: 'image/jpeg', size: bytes.length }, me.token)
+  ).data;
+  assert.match(target.key, new RegExp(`^chat/${me.user._id}/[a-f0-9]{24}\\.jpg$`));
+  assert.equal(target.publicUrl, undefined, 'never a public URL');
+  assert.equal(
+    (await call('POST', '/media/chat-photo-upload-url', { contentType: 'image/gif', size: 10 }, me.token)).status,
+    400
+  );
+
+  // Not uploaded yet → refused.
+  const early = await call(
+    'POST',
+    `/chat/conversations/${conv._id}/messages`,
+    { image: { key: target.key } },
+    me.token
+  );
+  assert.equal(early.status, 400);
+
+  // 2. PUT the bytes (local stand-in for R2).
+  const put = await fetch(base.replace(/\/api$/, '') + target.uploadUrl, {
+    method: 'PUT',
+    headers: target.headers,
+    body: bytes,
+  });
+  assert.equal(put.status, 200);
+
+  // 3. Send it with a caption.
+  const sent = await call(
+    'POST',
+    `/chat/conversations/${conv._id}/messages`,
+    { image: { key: target.key, width: 1200, height: 900 }, text: 'view from the top', clientId: 'p1' },
+    me.token
+  );
+  assert.equal(sent.status, 201, JSON.stringify(sent.data));
+  assert.equal(sent.data.message.kind, 'image');
+  assert.equal(sent.data.message.image.width, 1200);
+  assert.equal(sent.data.message.image.key, undefined, 'the storage key stays on the server');
+
+  // 4. The friend sees it with a signed link that opens the photo.
+  const thread = (await call('GET', `/chat/conversations/${conv._id}/messages`, null, friend.token)).data.messages;
+  const photo = thread.find((m) => m.kind === 'image');
+  assert.ok(photo.image.url.includes('sig='));
+  const host = base.replace(/\/api$/, '');
+  const got = await fetch(host + photo.image.url);
+  assert.equal(got.status, 200);
+  assert.equal(Buffer.from(await got.arrayBuffer()).length, bytes.length);
+  const inbox = (await call('GET', '/chat/conversations', null, friend.token)).data.conversations;
+  assert.equal(inbox.find((c) => String(c._id) === String(conv._id)).lastMessage.text, 'view from the top');
+
+  // A tampered link, or the raw file path, doesn't open it.
+  assert.equal((await fetch(host + photo.image.url.replace(/sig=[a-f0-9]{4}/, 'sig=0000'))).status, 403);
+  assert.equal((await fetch(`${host}/uploads/raw/${target.key}`)).status, 404);
+
+  // Someone else's photo can't be sent (the friend reusing my key).
+  const stolen = await call(
+    'POST',
+    `/chat/conversations/${conv._id}/messages`,
+    { image: { key: target.key } },
+    friend.token
+  );
+  assert.equal(stolen.status, 400);
+  // Any other link is refused too.
+  const other = await call(
+    'POST',
+    `/chat/conversations/${conv._id}/messages`,
+    { image: { key: `reels/${me.user._id}/aaaaaaaaaaaaaaaaaaaaaaaa.jpg` } },
+    me.token
+  );
+  assert.equal(other.status, 400);
+});
+
+test('delete messages: for everyone (own only, wipes the photo), for me (hidden just for you)', async () => {
+  const me = await newUser('Dev');
+  const friend = await newUser('Nia');
+  await call('POST', `/users/${friend.user._id}/follow`, null, me.token);
+  const conv = (await call('POST', '/chat/conversations', { userId: friend.user._id }, me.token)).data.conversation;
+  const host = base.replace(/\/api$/, '');
+  const say = async (who, text, extra = {}) =>
+    (
+      await call(
+        'POST',
+        `/chat/conversations/${conv._id}/messages`,
+        { text, clientId: `${text}-${n++}`, ...extra },
+        who.token
+      )
+    ).data.message;
+
+  // A photo, then a text (the latest).
+  const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const target = (
+    await call('POST', '/media/chat-photo-upload-url', { contentType: 'image/jpeg', size: bytes.length }, me.token)
+  ).data;
+  await fetch(host + target.uploadUrl, { method: 'PUT', headers: target.headers, body: bytes });
+  const photo = await say(me, '', { image: { key: target.key } });
+  const mine = await say(me, 'oops wrong chat');
+  const theirs = await say(friend, 'hello');
+  const del = (who, id, scope) =>
+    call('DELETE', `/chat/conversations/${conv._id}/messages/${id}?for=${scope}`, null, who.token);
+
+  // Can't delete someone else's message for everyone.
+  assert.equal((await del(me, theirs._id, 'everyone')).status, 403);
+
+  // Delete my photo for everyone: wiped, file gone, link no longer works.
+  const linkBefore = (
+    await call('GET', `/chat/conversations/${conv._id}/messages`, null, friend.token)
+  ).data.messages.find((m) => String(m._id) === String(photo._id)).image.url;
+  assert.equal((await del(me, photo._id, 'everyone')).status, 200);
+  assert.equal((await del(me, photo._id, 'everyone')).status, 200, 'safe to repeat');
+  let thread = (await call('GET', `/chat/conversations/${conv._id}/messages`, null, friend.token)).data.messages;
+  const gone = thread.find((m) => String(m._id) === String(photo._id));
+  assert.equal(gone.deleted, true);
+  assert.equal(gone.image, undefined);
+  assert.equal((await fetch(host + linkBefore)).status, 404, 'the file is deleted');
+
+  // Delete "hello" for me: hidden for me only.
+  assert.equal((await del(me, theirs._id, 'me')).status, 200);
+  thread = (await call('GET', `/chat/conversations/${conv._id}/messages`, null, me.token)).data.messages;
+  assert.ok(!thread.some((m) => String(m._id) === String(theirs._id)));
+  thread = (await call('GET', `/chat/conversations/${conv._id}/messages`, null, friend.token)).data.messages;
+  assert.ok(
+    thread.some((m) => String(m._id) === String(theirs._id)),
+    'the friend still sees it'
+  );
+  assert.ok(
+    thread.every((m) => m.hiddenFor === undefined),
+    'who hid what is never sent'
+  );
+
+  // Deleting the latest message updates the inbox preview.
+  const last = await say(me, 'secret');
+  await del(me, last._id, 'everyone');
+  const row = (await call('GET', '/chat/conversations', null, friend.token)).data.conversations.find(
+    (c) => String(c._id) === String(conv._id)
+  );
+  assert.equal(row.lastMessage.text, 'This message was deleted');
+  assert.ok(mine);
+
+  // Outsiders can't touch it.
+  const stranger = await newUser('Zed');
+  assert.equal((await del(stranger, mine._id, 'me')).status, 404);
 });
