@@ -215,7 +215,7 @@ env.features = {
   kyc: Boolean(env.kyc.cashfreeClientId && env.kyc.cashfreeClientSecret),
   email: Boolean(
     (env.email.smtpHost && env.email.smtpUser && env.email.smtpPass) ||
-      (env.email.accessKeyId && env.email.secretAccessKey)
+    (env.email.accessKeyId && env.email.secretAccessKey)
   ),
   maps: Boolean(env.maps.googleApiKey),
   sentry: Boolean(env.sentry.dsn),

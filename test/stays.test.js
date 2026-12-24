@@ -410,10 +410,10 @@ test('cancelling: policy steps, exact refund quote, refund lifecycle, host cance
 
   // The worker sends it: refunded, with a reference, and the traveller is told.
   await refunds.settle();
-  const after = (await call('GET', `/stays/bookings/${early._id}`, null, a.token)).data;
-  assert.equal(after.refund.status, 'refunded');
-  assert.match(after.refund.ref, /^TT-RF-/);
-  assert.equal(after.cancellation.canCancel, false);
+  const refunded = (await call('GET', `/stays/bookings/${early._id}`, null, a.token)).data;
+  assert.equal(refunded.refund.status, 'refunded');
+  assert.match(refunded.refund.ref, /^TT-RF-/);
+  assert.equal(refunded.cancellation.canCancel, false);
   const Notification = require('../src/modules/notifications/notification.model');
   assert.ok(await Notification.exists({ user: a.user._id, type: 'stay_refunded' }));
   assert.ok(await Notification.exists({ user: h.user._id, type: 'traveller_cancelled' }));
@@ -535,8 +535,8 @@ test('online payment (gateway-ready): held until paid, mock checkout, confirm, r
     assert.equal(await stayPayments.expireStale(new Date(Date.now() + 3600000)), 1);
     const expired = await StayBooking.findById(late._id).lean();
     assert.deepEqual([expired.status, expired.cancelledBy], ['cancelled', 'system']);
-    const after = (await call('GET', `/stays/${stay._id}?checkIn=${day(20)}&checkOut=${day(21)}`)).data;
-    assert.equal(after.rooms[0].left, 2, 'every hold released');
+    const free = (await call('GET', `/stays/${stay._id}?checkIn=${day(20)}&checkOut=${day(21)}`)).data;
+    assert.equal(free.rooms[0].left, 2, 'every hold released');
   } finally {
     env.payments.staysOnline = false;
   }

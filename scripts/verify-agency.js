@@ -62,7 +62,8 @@ function payoutLine(p) {
       return mongoose.disconnect();
     }
     const set = { isVerified: !revoke };
-    if (!revoke && status === 'review') Object.assign(set, { 'payout.status': 'verified', 'payout.verifiedAt': new Date() });
+    if (!revoke && status === 'review')
+      Object.assign(set, { 'payout.status': 'verified', 'payout.verifiedAt': new Date() });
     const agency = await Agency.findByIdAndUpdate(id, { $set: set }, { new: true });
     if (!agency) console.log('No agency with that id.');
     else {

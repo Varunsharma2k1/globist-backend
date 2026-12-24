@@ -54,11 +54,7 @@ async function get(user, stayId) {
 async function create(user, fields, status = 'draft') {
   const agency = await myBusiness(user);
   if ((await Stay.countDocuments({ agency: agency._id })) >= LIMITS.staysPerBusiness) {
-    throw new HttpError(
-      409,
-      'Your business already has its property. Edit it from My property instead.',
-      'STAY_LIMIT'
-    );
+    throw new HttpError(409, 'Your business already has its property. Edit it from My property instead.', 'STAY_LIMIT');
   }
   const stay = new Stay({ ...fields, agency: agency._id, status });
   stay.region = await regionFromLocation(stay.location);

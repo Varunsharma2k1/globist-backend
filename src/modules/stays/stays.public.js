@@ -40,8 +40,8 @@ const MAX_HEADER_PHOTOS = 10;
  * 10, for the page's header carousel) and status. Travellers get it only
  * while live; the owner (`mine`) also sees a draft or paused one.
  */
-async function forAgency(agencyId, { mine = false } = {}) {
-  const stays = await Stay.find({ agency: agencyId, ...(mine ? {} : { status: 'live' }) })
+async function forAgency(agencyId, { mine: isMine = false } = {}) {
+  const stays = await Stay.find({ agency: agencyId, ...(isMine ? {} : { status: 'live' }) })
     .select(`${CARD} status`)
     .sort({ updatedAt: -1 })
     .lean();

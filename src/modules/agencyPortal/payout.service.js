@@ -34,9 +34,13 @@ const hash = (kind, value) =>
     .digest('hex');
 
 function parse(body = {}) {
-  const pan = String(body.pan || '').replace(/\s/g, '').toUpperCase();
+  const pan = String(body.pan || '')
+    .replace(/\s/g, '')
+    .toUpperCase();
   const account = String(body.accountNumber || '').replace(/[\s-]/g, '');
-  const ifsc = String(body.ifsc || '').replace(/\s/g, '').toUpperCase();
+  const ifsc = String(body.ifsc || '')
+    .replace(/\s/g, '')
+    .toUpperCase();
   if (!PAN_RE.test(pan)) throw bad('Enter a valid 10-character PAN, like ABCDE1234F', 'INVALID_PAN');
   if (!ACCOUNT_RE.test(account)) throw bad('Enter a valid bank account number (9 to 18 digits)', 'INVALID_ACCOUNT');
   if (!IFSC_RE.test(ifsc)) throw bad('Enter a valid 11-character IFSC code, like HDFC0001234', 'INVALID_IFSC');

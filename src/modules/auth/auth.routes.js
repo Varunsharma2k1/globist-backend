@@ -139,21 +139,16 @@ const limitResetEmail = rateLimit({
 // exists: the reply goes out first, and the lookup + email happen after.
 // (Awaiting them let response time, or an email failure, reveal which
 // emails are registered.)
-router.post(
-  '/password/forgot',
-  limitIp,
-  limitResetEmail,
-  (req, res) => {
-    const email = emailOf(req.body);
-    res.json({
-      message: `If an account exists for this email, we sent a 6-digit code. It expires in ${RESET_TTL_MIN} minutes.`,
-    });
-    if (!EMAIL_RE.test(email)) return;
-    sendResetCode(email).catch((err) =>
-      logger.error('[auth] reset code not sent', { error: err.message }) // never log the email or code
-    );
-  }
-);
+router.post('/password/forgot', limitIp, limitResetEmail, (req, res) => {
+  const email = emailOf(req.body);
+  res.json({
+    message: `If an account exists for this email, we sent a 6-digit code. It expires in ${RESET_TTL_MIN} minutes.`,
+  });
+  if (!EMAIL_RE.test(email)) return;
+  sendResetCode(email).catch(
+    (err) => logger.error('[auth] reset code not sent', { error: err.message }) // never log the email or code
+  );
+});
 
 /** Makes a fresh code for this email's account (if any) and emails it. */
 async function sendResetCode(email) {

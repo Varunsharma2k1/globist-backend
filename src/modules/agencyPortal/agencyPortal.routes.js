@@ -27,7 +27,8 @@ const router = express.Router();
 const limitWrites = rateLimit({ name: 'agency-write', max: 60 });
 
 router.use(auth, (req, res, next) => {
-  if (req.user.role !== 'agency') return next(new HttpError(403, 'This is for business partner accounts', 'NOT_AGENCY'));
+  if (req.user.role !== 'agency')
+    return next(new HttpError(403, 'This is for business partner accounts', 'NOT_AGENCY'));
   next();
 });
 
