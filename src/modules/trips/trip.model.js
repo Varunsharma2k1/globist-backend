@@ -63,6 +63,23 @@ const tripSchema = new mongoose.Schema(
     packingList: [{ type: String }],
     notes: { type: String, default: '' }, // important notes (weather changes, fitness, ...)
     cancellationPolicy: { type: String, default: '' },
+    // How travellers pay for this trip (booking/tripPaymentPolicy.js), set by the
+    // agency. Blank fields use the platform defaults. Each booking keeps a copy of
+    // the terms it was made under, so editing these never changes past bookings.
+    paymentPolicy: {
+      partialEnabled: { type: Boolean }, // false = always pay in full
+      fullPaymentRequired: { type: Boolean },
+      minUpfrontPercent: { type: Number, min: 0, max: 100 },
+      supplierAdvancePerSeat: { type: Number, min: 0 }, // rupees the agency must have upfront per seat
+      // Stricter departure rules than the platform's (looser ones are ignored).
+      departureRules: [{ _id: false, minDays: Number, percent: Number }],
+      balanceDueDays: { type: Number, min: 0, max: 90 }, // balance due this many days before departure
+      cancellationTiers: [{ _id: false, minDays: Number, refundPercent: Number }],
+      overdue: {
+        graceHours: { type: Number, min: 0, max: 168 },
+        action: { type: String, enum: ['cancel', 'notify'] },
+      },
+    },
     places: [{ type: String }], // sub-locations for Explore (e.g. "Kaza", "Chandratal")
     // Agency's own photos (carousel on the trip page), first = cover. Max 10.
     photos: [{ type: String }],

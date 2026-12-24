@@ -345,11 +345,19 @@ test('search across India: place/name match, room filter, keyset pages, unverifi
 });
 
 test('cancelling: policy steps, exact refund quote, refund lifecycle, host cancels refund everything', async () => {
-  const refunds = require('../src/modules/stays/stays.refunds');
   const { StayBooking } = require('../src/modules/stays/stay.models');
   const h = await hostWithStays();
   await Agency.updateOne({ owner: h.user._id }, { isVerified: true, payout: { status: 'verified' } });
-  const moderate = (await call('POST', '/agency/stays', { ...STAY, photos: [photo(h)], status: 'live' }, h.token)).data;
+  // Paid online in full when booking (the dev mock stands in for Razorpay), so there is money to refund.
+  const moderate = (
+    await call(
+      'POST',
+      '/agency/stays',
+      { ...STAY, photos: [photo(h)], status: 'live', paymentPolicy: { mode: 'full_online' } },
+      h.token
+    )
+  ).data;
+  assert.deepEqual(moderate.paymentPolicy, { mode: 'full_online' });
   const h2 = await verifiedHost(); // the strict stay is another business's one property
   const strict = (
     await call(
@@ -373,6 +381,15 @@ test('cancelling: policy steps, exact refund quote, refund lifecycle, host cance
       { roomId: dorm(stay), checkIn: day(from), checkOut: day(from + 1), units },
       a.token
     );
+  // Books a full_online stay and pays for it.
+  const bookPaid = async (stay, from) => {
+    const held = (await book(stay, from)).data;
+    assert.equal(held.status, 'pending', 'held until paid');
+    const paid = await call('POST', '/payments/mock/confirm', { bookingId: held._id, kind: 'stay' }, a.token);
+    assert.equal(paid.status, 200, JSON.stringify(paid.data));
+    assert.equal(paid.data.booking.status, 'confirmed');
+    return paid.data.booking;
+  };
 
   // The stay page explains the policy, with dates for the picked check-in.
   const page = (await call('GET', `/stays/${moderate._id}?checkIn=${day(10)}&checkOut=${day(11)}`)).data;
@@ -383,7 +400,7 @@ test('cancelling: policy steps, exact refund quote, refund lifecycle, host cance
   ]);
 
   // 10 days out on moderate: everything back. Quote first, then cancel with a reason.
-  const early = (await book(moderate, 10)).data;
+  const early = await bookPaid(moderate, 10);
   assert.equal(early.cancellationPolicy, 'moderate');
   const q = (await call('GET', `/stays/bookings/${early._id}/cancel-quote`, null, a.token)).data;
   assert.equal(q.percent, 100);
@@ -404,22 +421,20 @@ test('cancelling: policy steps, exact refund quote, refund lifecycle, host cance
   );
   assert.equal(done.status, 200, JSON.stringify(done.data));
   assert.equal(done.data.cancelReason, 'Change of plans');
-  assert.equal(done.data.refund.status, 'initiated');
   assert.equal(done.data.refund.amount, early.totalAmount, 'amount from the server, not the request');
   assert.equal((await call('POST', `/stays/bookings/${early._id}/cancel`, null, a.token)).status, 409, 'only once');
 
-  // The worker sends it: refunded, with a reference, and the traveller is told.
-  await refunds.settle();
+  // Refunded through the gateway (the mock processes it at once), with its reference, and the traveller is told.
   const refunded = (await call('GET', `/stays/bookings/${early._id}`, null, a.token)).data;
   assert.equal(refunded.refund.status, 'refunded');
-  assert.match(refunded.refund.ref, /^TT-RF-/);
+  assert.match(refunded.refund.ref, /^rfnd_mock_/);
   assert.equal(refunded.cancellation.canCancel, false);
   const Notification = require('../src/modules/notifications/notification.model');
   assert.ok(await Notification.exists({ user: a.user._id, type: 'stay_refunded' }));
   assert.ok(await Notification.exists({ user: h.user._id, type: 'traveller_cancelled' }));
 
   // 3 days out on moderate: half back.
-  const late = (await book(moderate, 3)).data;
+  const late = await bookPaid(moderate, 3);
   const lateQ = (await call('GET', `/stays/bookings/${late._id}/cancel-quote`, null, a.token)).data;
   assert.equal(lateQ.percent, 50);
   assert.equal(lateQ.amount + lateQ.kept, late.totalAmount);
@@ -427,23 +442,31 @@ test('cancelling: policy steps, exact refund quote, refund lifecycle, host cance
   assert.equal(mine.cancellation.canCancel, true);
   assert.deepEqual(mine.cancellation.schedule, [{ until: day(2), percent: 50 }]);
 
-  // 3 days out on strict: nothing back, so no refund to send.
+  // Strict is paid at the property: confirmed at once, nothing charged online, so nothing to refund.
   const none = (await book(strict, 3)).data;
+  assert.equal(none.status, 'confirmed');
+  assert.equal(none.paymentPlan.mode, 'pay_at_property');
+  const noneQ = (await call('GET', `/stays/bookings/${none._id}/cancel-quote`, null, a.token)).data;
+  assert.deepEqual([noneQ.paid, noneQ.amount], [0, 0]);
   const noneDone = (await call('POST', `/stays/bookings/${none._id}/cancel`, {}, a.token)).data;
   assert.deepEqual({ status: noneDone.refund.status, amount: noneDone.refund.amount }, { status: 'none', amount: 0 });
 
-  // The host cancels a strict booking 3 days out: the guest still gets everything back.
-  const hostOff = (await book(strict, 3)).data;
-  assert.equal((await call('POST', `/agency/stays/bookings/${hostOff._id}/cancel`, null, h2.token)).status, 200);
+  // The host cancels a paid booking 3 days out: the guest still gets everything back.
+  const hostOff = await bookPaid(moderate, 3);
+  assert.equal((await call('POST', `/agency/stays/bookings/${hostOff._id}/cancel`, null, h.token)).status, 200);
   const hb = await StayBooking.findById(hostOff._id).lean();
   assert.deepEqual([hb.cancelledBy, hb.refund.percent, hb.refund.amount], ['host', 100, hostOff.totalAmount]);
+  assert.equal(hb.refund.status, 'refunded');
+  assert.equal(hb.paymentPlan.amountRefundedPaise, hostOff.totalAmount * 100);
   assert.ok(await Notification.exists({ user: a.user._id, type: 'stay_cancelled' }));
 });
 
 test('online payment (gateway-ready): held until paid, mock checkout, confirm, refund through the gateway, holds expire', async () => {
   const env = require('../src/config/env');
   const stayPayments = require('../src/modules/stays/stays.payments');
-  const refunds = require('../src/modules/stays/stays.refunds');
+  const payments = require('../src/modules/payments/payments.service');
+  const refundsService = require('../src/modules/payments/refunds.service');
+  const { Payment, Refund } = require('../src/modules/payments/payment.models');
   const { StayBooking } = require('../src/modules/stays/stay.models');
   const Notification = require('../src/modules/notifications/notification.model');
 
@@ -509,22 +532,30 @@ test('online payment (gateway-ready): held until paid, mock checkout, confirm, r
     assert.equal(paid.status, 200, JSON.stringify(paid.data));
     assert.equal(paid.data.booking.status, 'confirmed');
     assert.equal(paid.data.booking.payment.status, 'paid');
-    assert.equal((await stayPayments.confirmByOrder(held.data.checkout.orderId, 'pay_again')).alreadyHandled, true);
+    // The same capture reported again (a repeated webhook) changes nothing.
+    const payment = await Payment.findOne({ kind: 'stay', booking: held.data._id });
+    assert.equal(payment.status, 'captured');
+    await payments.recordGatewayPayment(
+      { id: payment.razorpayPaymentId, order_id: payment.razorpayOrderId, amount: payment.amount, status: 'captured' },
+      { source: 'webhook' }
+    );
+    const again = await StayBooking.findById(held.data._id).lean();
+    assert.equal(again.paymentPlan.amountPaidPaise, held.data.totalAmount * 100, 'counted once');
+    assert.equal(await Refund.countDocuments({ booking: held.data._id }), 0, 'nothing refunded');
     assert.ok(await Notification.exists({ user: h.user._id, type: 'new_booking' }));
     assert.equal((await call('POST', `/stays/bookings/${held.data._id}/checkout`, null, a.token)).status, 409);
 
     // Cancelling a paid stay refunds through the gateway (mock: processed at once).
     await call('POST', `/stays/bookings/${held.data._id}/cancel`, { reason: 'Change of plans' }, a.token);
-    await refunds.settle();
     const refunded = await StayBooking.findById(held.data._id).lean();
     assert.equal(refunded.refund.status, 'refunded');
     assert.match(refunded.refund.ref, /^rfnd_mock_/);
-
-    // A real gateway answers "pending" first; its webhook finishes the refund.
-    await StayBooking.updateOne({ _id: held.data._id }, { 'refund.status': 'processing', 'refund.ref': 'rfnd_live_1' });
-    assert.equal(await stayPayments.onRefundEvent('rfnd_live_1', true), true);
-    assert.equal((await StayBooking.findById(held.data._id).lean()).refund.status, 'refunded');
-    assert.equal(await stayPayments.onRefundEvent('rfnd_live_1', true), false, 'a repeated webhook does nothing');
+    const refund = await Refund.findOne({ booking: held.data._id });
+    assert.equal(refund.status, 'processed');
+    // A repeated refund.processed webhook does nothing.
+    await refundsService.onGatewayRefund({ id: refund.razorpayRefundId, notes: { refundId: String(refund._id) } }, 'refund.processed');
+    const p2 = await Payment.findById(payment._id).lean();
+    assert.deepEqual([p2.amountRefunded, p2.status], [held.data.totalAmount * 100, 'refunded']);
 
     // Unpaid: giving up frees the beds at once (nothing to refund)...
     const giveUp = (await call('POST', `/stays/${stay._id}/book`, { ...body, clientKey: 'pay-2' }, a.token)).data;

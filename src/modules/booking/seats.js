@@ -55,20 +55,28 @@ async function release(booking) {
   // Claim first so a double cancel can't free the seats twice.
   const claimed = await Booking.updateOne({ _id: booking._id, seatsReserved: count }, { $set: { seatsReserved: 0 } });
   if (!claimed.modifiedCount) return;
-  const tripId = booking.trip?._id || booking.trip;
+  await giveBack(booking.trip?._id || booking.trip, booking.departureStart, count);
+}
+
+/**
+ * Puts `count` seats back on a departure. Only call it for seats you own and
+ * haven't returned yet (release() makes sure of that for a booking).
+ */
+async function giveBack(tripId, departureStart, count) {
+  if (!count || !departureStart) return;
   await Trip.updateOne(
-    { _id: tripId, departures: { $elemMatch: { start: booking.departureStart, seatsLeft: { $type: 'number' } } } },
+    { _id: tripId, departures: { $elemMatch: { start: departureStart, seatsLeft: { $type: 'number' } } } },
     { $inc: { 'departures.$.seatsLeft': count } }
   );
   // Sold out only because it filled up -> open again.
   await Trip.updateOne(
     {
       _id: tripId,
-      departures: { $elemMatch: { start: booking.departureStart, status: 'sold_out', seatsLeft: count } },
+      departures: { $elemMatch: { start: departureStart, status: 'sold_out', seatsLeft: count } },
     },
     { $set: { 'departures.$.status': 'open' } }
   );
   await syncNextSlot(tripId);
 }
 
-module.exports = { reserve, release };
+module.exports = { reserve, release, giveBack };

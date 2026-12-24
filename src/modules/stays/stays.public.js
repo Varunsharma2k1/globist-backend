@@ -274,7 +274,8 @@ async function book(user, stayId, body = {}) {
       ...price,
       rewards: { tape: tapeReward(price.baseAmount) }, // same rule as a trip's tape reward
       cancellationPolicy: stay.cancellationPolicy || refunds.DEFAULT_POLICY,
-      ...payments.initialState(), // confirmed now, or held until paid online
+      // Pay at the property: confirmed now. Paid online (in full or a deposit): held until paid.
+      ...payments.initialState(payments.planFor(stay, price.totalAmount)),
     });
   } catch (err) {
     await stock.release(stay._id, room._id, dates, units);
@@ -283,7 +284,7 @@ async function book(user, stayId, body = {}) {
     }
     throw err;
   }
-  // Paid online: the host hears about it once it's paid (stays.payments.confirmByOrder).
+  // Paid online: the host hears about it once it's paid (stays.payments.applyPayment).
   if (booking.status === 'confirmed' && stay.agency.owner) {
     notifications.record({ user: stay.agency.owner, actor: user._id, type: 'new_booking', text: stay.name });
   }
@@ -456,11 +457,12 @@ async function cancel(userId, bookingId, body = {}) {
     .lean();
   if (!updated) throw new HttpError(409, 'Only stays that haven’t started can be cancelled');
   await stock.release(b.stay._id || b.stay, b.room, stock.nightsBetween(b.checkIn, b.checkOut), b.units);
+  await payments.refundOnline(updated, q.amount);
   const owner = (await Agency.findById(b.agency).select('owner').lean())?.owner;
   if (owner) {
     notifications.record({ user: owner, actor: userId, type: 'traveller_cancelled', text: b.stay?.name || 'a stay' });
   }
-  return updated;
+  return StayBooking.findById(updated._id).select('-clientKey').lean();
 }
 
 module.exports = {

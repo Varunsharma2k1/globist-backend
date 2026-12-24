@@ -1,5 +1,42 @@
 const mongoose = require('mongoose');
 
+const paise = { type: Number, default: 0, min: 0, validate: { validator: Number.isInteger, message: 'Whole paise' } };
+
+/**
+ * What this booking costs and what has been paid (tripPayments.js), in paise.
+ * The terms (`policy` snapshot, totals, due date) are written once when the
+ * booking is made and are immutable: later changes to the trip's price or the
+ * agency's payment settings never alter them. Only the running totals move,
+ * each by guarded atomic updates.
+ */
+const paymentPlanSchema = new mongoose.Schema(
+  {
+    currency: { type: String, default: 'INR' },
+    option: { type: String, enum: ['minimum', 'full'], immutable: true }, // what the traveller chose
+    payablePaise: { ...paise, immutable: true }, // the whole trip, after any discount
+    minimumPaise: { ...paise, immutable: true }, // smallest amount that confirms it
+    dueNowPaise: { ...paise, immutable: true }, // what the first payment asked for
+    balanceDueAt: { type: Date, immutable: true }, // the rest is due by then (null: paid in full)
+    amountPaidPaise: paise, // captured money that counted towards the trip
+    outstandingPaise: paise, // payable - paid
+    amountRefundedPaise: paise, // of what was paid, refunded (cancellation / admin)
+    // Payments already counted (so the same money can never count twice).
+    applied: [
+      {
+        _id: false,
+        payment: { type: mongoose.Schema.Types.ObjectId, ref: 'Payment' },
+        amount: { type: Number, min: 0 },
+        at: { type: Date, default: Date.now },
+      },
+    ],
+    remindersSent: [Number], // balance reminders sent (days before the due date)
+    overdueNotifiedAt: Date,
+    // The full policy and quote at booking time (tripPaymentPolicy.quote + config).
+    policy: { type: mongoose.Schema.Types.Mixed, immutable: true },
+  },
+  { _id: false }
+);
+
 const bookingSchema = new mongoose.Schema(
   {
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -31,11 +68,26 @@ const bookingSchema = new mongoose.Schema(
       provider: { type: String, enum: ['razorpay', 'none'], default: 'none' },
       orderId: { type: String, index: true, sparse: true },
       paymentId: { type: String },
-      status: { type: String, enum: ['created', 'paid', 'failed', 'refunded'], default: undefined },
+      status: { type: String, enum: ['created', 'partially_paid', 'paid', 'failed', 'refunded'], default: undefined },
       refundRef: { type: String }, // recorded in the admin area once the money is sent back
       refundedAt: { type: Date },
     },
     holdExpiresAt: { type: Date },
+    // Online payment terms and running totals (only on bookings paid online).
+    paymentPlan: { type: paymentPlanSchema, default: undefined },
+    // The refund owed after a cancellation, kept in step with its Refund records.
+    refund: {
+      amountPaise: { type: Number, min: 0 },
+      refundedPaise: { type: Number, min: 0 },
+      percent: Number, // of the trip price that stayed refundable (policy tier)
+      feePaise: { type: Number, min: 0 }, // the cancellation fee kept
+      status: { type: String, enum: ['none', 'pending', 'processing', 'refunded', 'failed'] },
+      requestedAt: Date,
+      refundedAt: Date,
+    },
+    cancelReason: { type: String, maxlength: 40 }, // hold_expired | balance_overdue | traveller | agency
+    clientKey: { type: String, select: false }, // idempotency: one booking per (user, clientKey)
+    confirmedEffectsAt: Date, // stats, referral and notifications for a confirmed booking ran (once)
     // Seats taken on the trip's departure batch (given back on cancel).
     departureStart: { type: Date },
     seatsReserved: { type: Number, default: 0 },
@@ -77,6 +129,22 @@ bookingSchema.index({ agency: 1, status: 1, checkIn: -1 });
 bookingSchema.index({ user: 1, _id: -1 });
 // Passes shared with me (co-traveller), and share-link lookup by token hash.
 bookingSchema.index({ 'companions.user': 1, _id: -1 });
+// Idempotent booking: a retried request with the same key finds the first booking.
+bookingSchema.index(
+  { user: 1, clientKey: 1 },
+  { unique: true, partialFilterExpression: { clientKey: { $type: 'string' } }, name: 'client_key_unique' }
+);
+// One unpaid hold per traveller per departure (the database enforces it, not a cache).
+bookingSchema.index(
+  { user: 1, trip: 1, checkIn: 1 },
+  { unique: true, partialFilterExpression: { status: 'pending' }, name: 'one_pending_hold' }
+);
+// The hold-expiry job and the balance reminder / overdue job.
+bookingSchema.index({ status: 1, holdExpiresAt: 1 }, { partialFilterExpression: { status: 'pending' } });
+bookingSchema.index(
+  { 'paymentPlan.balanceDueAt': 1 },
+  { partialFilterExpression: { 'paymentPlan.outstandingPaise': { $gt: 0 } } }
+);
 bookingSchema.index(
   { 'passInvite.tokenHash': 1 },
   { unique: true, partialFilterExpression: { 'passInvite.tokenHash': { $type: 'string' } } }
