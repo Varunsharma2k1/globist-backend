@@ -37,7 +37,8 @@ function payoutLine(p) {
       owner: { $type: 'objectId' },
       $or: [{ isVerified: { $ne: true } }, { 'payout.status': 'review' }],
     })
-      .select('+phone +gstin name location owner submittedAt phoneVerified kinds isVerified payout')
+      .select('+phone +gstin name location owner submittedAt phoneVerified kinds isVerified payout.status')
+      .select(Agency.PAYOUT_FIELDS)
       .populate('owner', 'name email')
       .sort({ submittedAt: 1 })
       .lean();
@@ -54,14 +55,16 @@ function payoutLine(p) {
   } else if (!mongoose.isValidObjectId(id)) {
     console.log('That is not an agency id. Run with no arguments to list them.');
   } else {
-    const found = await Agency.findById(id).select('payout name').lean();
+    const found = await Agency.findById(id)
+      .select(['name', 'payout.status', ...Agency.PAYOUT_FIELDS])
+      .lean();
     const status = found?.payout?.status;
     if (found && !revoke && status !== 'verified' && !(status === 'review' && force)) {
       console.log(`✗ Not approved: payout is ${status ? '"review" (check it, then add --force)' : 'not added yet'}.`);
       console.log(`  payout: ${payoutLine(found.payout)}`);
       return mongoose.disconnect();
     }
-    const set = { isVerified: !revoke };
+    const set = { isVerified: !revoke, revokedAt: revoke ? new Date() : null }; // same marks as the admin area
     if (!revoke && status === 'review')
       Object.assign(set, { 'payout.status': 'verified', 'payout.verifiedAt': new Date() });
     const agency = await Agency.findByIdAndUpdate(id, { $set: set }, { new: true });

@@ -89,7 +89,9 @@ async function check({ pan, account, ifsc }) {
 
 async function save(user, body) {
   const fields = parse(body);
-  const agency = await Agency.findOne({ owner: user._id }).select('+payout.panHash +payout.accountHash');
+  const agency = await Agency.findOne({ owner: user._id }).select(
+    ['payout.panHash', 'payout.accountHash', ...Agency.PAYOUT_FIELDS].map((field) => `+${field}`).join(' ')
+  );
   if (!agency) throw new HttpError(404, 'Set up your business profile first', 'AGENCY_PROFILE_MISSING');
   const panHash = hash('pan', fields.pan);
   const accountHash = hash('acct', `${fields.ifsc}:${fields.account}`);

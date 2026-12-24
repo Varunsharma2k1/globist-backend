@@ -44,22 +44,24 @@ const agencySchema = new mongoose.Schema(
     gstin: { type: String, default: '', select: false },
     phoneVerified: { type: Boolean, default: false },
     submittedAt: { type: Date },
+    revokedAt: { type: Date, select: false }, // when we took its approval back (admin area)
     // Where booking money is paid out, checked by KYC (PAN + bank, names must
     // match). Never the full PAN or account number: masked for display, keyed
     // hashes (select: false) to spot one PAN behind several businesses.
     payout: {
       status: { type: String, enum: ['verified', 'review'] }, // review = we check it by hand
-      panMasked: String,
-      panType: String, // 4th PAN letter: P person, C company, F firm…
+      // Private from here on: read them with Agency.PAYOUT_FIELDS, never on public pages.
+      panMasked: { type: String, select: false },
+      panType: { type: String, select: false }, // 4th PAN letter: P person, C company, F firm…
       panHash: { type: String, select: false },
-      panName: String, // name on the PAN, from the tax department
-      accountLast4: String,
+      panName: { type: String, select: false }, // name on the PAN, from the tax department
+      accountLast4: { type: String, select: false },
       accountHash: { type: String, select: false },
-      ifsc: String,
-      bankName: String,
-      nameAtBank: String,
-      nameMatch: String, // provider's result, e.g. DIRECT_MATCH
-      provider: String, // cashfree | manual
+      ifsc: { type: String, select: false },
+      bankName: { type: String, select: false },
+      nameAtBank: { type: String, select: false },
+      nameMatch: { type: String, select: false }, // provider's result, e.g. DIRECT_MATCH
+      provider: { type: String, select: false }, // cashfree | manual
       refs: { type: [String], select: false },
       verifiedAt: Date,
     },
@@ -90,6 +92,10 @@ agencySchema.index(
 
 const Agency = mongoose.model('Agency', agencySchema);
 Agency.nameKeyOf = nameKeyOf;
+// The bank details a partner sees about themselves, and we see when reviewing them.
+Agency.PAYOUT_FIELDS = ['panMasked', 'panType', 'panName', 'accountLast4', 'ifsc', 'bankName', 'nameAtBank']
+  .concat('nameMatch', 'provider')
+  .map((field) => `payout.${field}`);
 
 /**
  * The partner ID of a business (doc or id), giving one now to an older

@@ -14,6 +14,7 @@ const queue = require('./infra/queue');
 const { QUEUES } = queue;
 const { attachSocket } = require('./modules/chat/chat.socket');
 const workers = require('./workers');
+const apiStats = require('./modules/admin/apiStats');
 const { bootstrapData } = require('./seed/bootstrap');
 
 async function start() {
@@ -31,6 +32,7 @@ async function start() {
   if (queues.includes(QUEUES.COUNTERS)) await workers.scheduleMaintenance();
   if (queues.length && env.features.redis) logger.info(`queues handled in the API: ${queues.join(', ')}`);
 
+  apiStats.start();
   const server = http.createServer(app);
   attachSocket(server, { origins: env.corsOrigins });
 
@@ -52,6 +54,7 @@ async function start() {
       redis.close(),
       postgres.close(),
       closeObservability(),
+      apiStats.stop(),
     ]);
     await disconnectDB().catch(() => {});
     process.exit(0);
