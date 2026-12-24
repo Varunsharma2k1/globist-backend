@@ -212,7 +212,7 @@ router.get(
     const reel = await Reel.findOne({ _id: req.params.id, user: req.user._id }).select(
       'status mediaUrl hlsUrl thumbnailUrl'
     );
-    if (!reel) throw new HttpError(404, 'Reel not found');
+    if (!reel) throw new HttpError(404, 'Tape not found');
     res.json(reel);
   })
 );
