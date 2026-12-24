@@ -14,6 +14,8 @@ const Agency = require('../src/modules/trips/agency.model');
 const Trip = require('../src/modules/trips/trip.model');
 const { Stay, StayBooking } = require('../src/modules/stays/stay.models');
 const Report = require('../src/modules/support/report.model');
+const Booking = require('../src/modules/booking/booking.model');
+const Reel = require('../src/modules/reels/reel.model');
 const sessions = require('../src/modules/auth/session.service');
 const adminAuth = require('../src/modules/admin/admin.auth');
 const apiStats = require('../src/modules/admin/apiStats');
@@ -116,6 +118,9 @@ test('every page needs an admin: no token, a wrong one and an app user’s are a
     ['GET', '/activity'],
     ['POST', '/businesses/000000000000000000000000/approve'],
     ['POST', '/businesses/000000000000000000000000/revoke'],
+    ['POST', '/businesses/000000000000000000000000/reject'],
+    ['POST', '/businesses/000000000000000000000000/delete'],
+    ['POST', '/bookings/trip/000000000000000000000000/refunded'],
     ['PATCH', '/listings/trip/000000000000000000000000'],
     ['PATCH', '/problems/000000000000000000000000'],
   ];
@@ -346,4 +351,87 @@ test('a stay booking shows who booked what, and counts towards the totals', asyn
   assert.deepEqual([row.user.email, row.stay.name, row.agency.name], ['guest@t.dev', 'Peak Hostel', a.name]);
   const { stayBookings } = (await admin('GET', '/overview')).body;
   assert.deepEqual([stayBookings.confirmed, stayBookings.value], [1, 1200]);
+});
+
+test('not approving needs a reason, and the business comes back once its owner changes something', async () => {
+  const a = await business();
+  const listed = async (filter) =>
+    (await admin('GET', `/businesses?filter=${filter}&search=${encodeURIComponent(a.name)}`)).body.rows.some(
+      (r) => r.id === String(a._id)
+    );
+  assert.equal((await admin('POST', `/businesses/${a._id}/reject`, {})).status, 400);
+  const res = await admin('POST', `/businesses/${a._id}/reject`, { reason: 'Photos are not theirs' });
+  assert.equal(res.body.rejectReason, 'Photos are not theirs');
+  assert.deepEqual([await listed('waiting'), await listed('declined')], [false, true]);
+
+  await Agency.reviewAgain(a._id);
+  assert.deepEqual([await listed('waiting'), await listed('declined')], [true, false]);
+  await admin('POST', `/businesses/${a._id}/reject`, { reason: 'No' });
+  assert.equal((await admin('POST', `/businesses/${a._id}/approve`, {})).body.rejectedAt, undefined);
+  assert.equal((await admin('POST', `/businesses/${a._id}/reject`, { reason: 'No' })).status, 409); // approved now
+});
+
+test('deleting: exact name only, takes its listings, keeps the owner and other businesses', async () => {
+  const a = await business({ isVerified: true });
+  const t = await trip(a, { status: 'live' });
+  const s = await stay(a);
+  const other = await trip(await business());
+  await User.updateOne({ _id: a.owner }, { wishlist: [t._id, other._id] });
+  const reel = await Reel.create({ user: a.owner, agency: a._id, trip: t._id, videoUrl: 'https://x.dev/v.mp4' });
+  assert.equal((await admin('POST', `/businesses/${a._id}/delete`, { name: 'wrong' })).status, 400);
+  assert.ok(await Agency.exists({ _id: a._id }));
+
+  const res = await admin('POST', `/businesses/${a._id}/delete`, { name: a.name });
+  assert.equal(res.status, 200, res.body.message);
+  for (const [Model, id] of [
+    [Agency, a._id],
+    [Trip, t._id],
+    [Stay, s._id],
+  ]) {
+    assert.equal(await Model.exists({ _id: id }), null);
+  }
+  assert.ok(await Trip.exists({ _id: other._id }));
+  const owner = await User.findById(a.owner);
+  assert.deepEqual(owner.wishlist.map(String), [String(other._id)]);
+  assert.equal((await Reel.findById(reel._id)).agency, undefined);
+});
+
+const tripBooking = async (fields) => {
+  const a = await business({ isVerified: true });
+  const t = await trip(a, { status: 'live' });
+  const u = await User.create({ name: 'Traveller', email: `tr${(n += 1)}@t.dev`, password: 'password1' });
+  const dates = { checkIn: new Date(Date.now() + 9e8), checkOut: new Date(Date.now() + 1e9) };
+  return Booking.create({ user: u._id, trip: t._id, agency: a._id, ...dates, totalAmount: 5000, ...fields });
+};
+
+test('a business with bookings can’t be deleted', async () => {
+  const b = await tripBooking({ status: 'cancelled' });
+  const a = await Agency.findById(b.agency);
+  assert.equal((await admin('POST', `/businesses/${a._id}/delete`, { name: a.name })).body.code, 'HAS_BOOKINGS');
+  assert.equal((await Agency.findById(a._id)).isVerified, true);
+});
+
+test('refunds: who cancelled, what is due, and recording one sent by hand', async () => {
+  const paid = { provider: 'razorpay', status: 'paid', paymentId: 'pay_1' };
+  const due = await tripBooking({ status: 'cancelled', cancelledBy: 'traveller', payment: paid });
+  const offline = await tripBooking({ status: 'cancelled', cancelledBy: 'agency' });
+  const unpaid = await tripBooking({ status: 'cancelled', payment: { provider: 'razorpay', status: 'failed' } });
+  const going = await tripBooking({ payment: paid });
+  const rows = (await admin('GET', '/trip-bookings')).body.rows;
+  const row = (b) => rows.find((r) => r._id === String(b._id));
+  assert.deepEqual([row(due).refund.status, row(due).refund.amount, row(due).cancelledBy], ['due', 5000, 'traveller']);
+  assert.deepEqual([row(offline).refund.status, row(offline).refund.online], ['refunded', false]);
+  assert.deepEqual([row(unpaid).refund.status, row(unpaid).refund.amount], ['none', 0]);
+  assert.equal(row(going).refund, null);
+  assert.equal((await admin('GET', '/overview')).body.refundsDue, 1);
+  assert.equal((await admin('GET', '/trip-bookings?filter=refunds')).body.total, 1);
+
+  const mark = (b, ref) => admin('POST', `/bookings/trip/${b._id}/refunded`, { ref });
+  assert.equal((await mark(due, '')).status, 400);
+  assert.equal((await mark(going, 'rfnd_12345')).status, 409);
+  const done = await mark(due, 'rfnd_12345');
+  assert.deepEqual([done.body.refund.status, done.body.refund.ref], ['refunded', 'rfnd_12345']);
+  assert.ok(done.body.refund.doneAt);
+  assert.equal((await mark(due, 'rfnd_12345')).status, 409); // only once
+  assert.equal((await admin('GET', '/overview')).body.refundsDue, 0);
 });

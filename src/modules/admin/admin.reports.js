@@ -1,4 +1,4 @@
-/** The admin area's numbers and lists. Read-only. */
+/** The admin area's numbers and lists. */
 const { HttpError } = require('../../shared/http');
 const User = require('../users/user.model');
 const Session = require('../auth/session.model');
@@ -12,6 +12,7 @@ const PartnerEnquiry = require('../partners/partnerEnquiry.model');
 const { AdminAction } = require('./admin.models');
 const { ApiStat } = require('./apiStats');
 const { FILTERS } = require('./admin.businesses');
+const { refundsDue } = require('./admin.bookings');
 
 const DAY_MS = 24 * 3600 * 1000;
 const PEOPLE = { starterAuthor: { $ne: true } }; // not the made-up authors of starter posts
@@ -72,9 +73,10 @@ async function overview() {
     byStatus(Stay),
     byStatus(Reel),
   ]);
-  const [tripBookings, stayBookings, openReports, enquiries, requests] = await Promise.all([
+  const [tripBookings, stayBookings, refunds, openReports, enquiries, requests] = await Promise.all([
     bookingTotals(Booking),
     bookingTotals(StayBooking),
+    refundsDue(),
     Report.countDocuments({ status: 'open' }),
     PartnerEnquiry.countDocuments(),
     ApiStat.aggregate([{ $match: { hour: { $gte: ago(1) } } }, { $group: { _id: null, n: { $sum: '$count' } } }]),
@@ -87,6 +89,7 @@ async function overview() {
     tapes,
     tripBookings,
     stayBookings,
+    refundsDue: refunds,
     openReports,
     enquiries,
     requests24h: requests[0]?.n || 0,
@@ -142,24 +145,6 @@ const users = (paging) =>
     (q) => q.select('name email username phone role authProvider createdAt')
   );
 
-const tripBookings = (paging) =>
-  page(Booking, {}, paging, (q) =>
-    q
-      .select('user trip agency checkIn checkOut adults children totalAmount status payment.status createdAt')
-      .populate('user', 'name email')
-      .populate('trip', 'name')
-      .populate('agency', 'name')
-  );
-
-const stayBookings = (paging) =>
-  page(StayBooking, {}, paging, (q) =>
-    q
-      .select('user stay agency roomName checkIn checkOut guests totalAmount status payment.status createdAt')
-      .populate('user', 'name email')
-      .populate('stay', 'name')
-      .populate('agency', 'name')
-  );
-
 const problems = (paging) => page(Report, {}, paging, (q) => q.populate('user', 'name email'));
 const enquiries = (paging) => page(PartnerEnquiry, {}, paging);
 const activity = (paging) => page(AdminAction, {}, paging);
@@ -175,8 +160,6 @@ module.exports = {
   overview,
   usage,
   users,
-  tripBookings,
-  stayBookings,
   problems,
   enquiries,
   activity,

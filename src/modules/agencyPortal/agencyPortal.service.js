@@ -76,6 +76,7 @@ async function saveProfile(user, fields) {
     agency.set(fields);
   }
   await saveWithCode(agency);
+  await Agency.reviewAgain(agency._id);
   await catalog.clear();
   return agency;
 }
@@ -263,6 +264,7 @@ async function cancelBooking(user, bookingId) {
   const wasConfirmed = booking.status === 'confirmed';
   booking.status = 'cancelled';
   booking.cancelledBy = 'agency';
+  booking.cancelledAt = new Date();
   await booking.save();
   await seatBank.release(booking);
   await undoRewards(booking, { wasConfirmed });

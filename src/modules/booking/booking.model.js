@@ -32,12 +32,15 @@ const bookingSchema = new mongoose.Schema(
       orderId: { type: String, index: true, sparse: true },
       paymentId: { type: String },
       status: { type: String, enum: ['created', 'paid', 'failed', 'refunded'], default: undefined },
+      refundRef: { type: String }, // recorded in the admin area once the money is sent back
+      refundedAt: { type: Date },
     },
     holdExpiresAt: { type: Date },
     // Seats taken on the trip's departure batch (given back on cancel).
     departureStart: { type: Date },
     seatsReserved: { type: Number, default: 0 },
     cancelledBy: { type: String, enum: ['traveller', 'agency', 'system'] },
+    cancelledAt: { type: Date }, // missing on bookings cancelled before this was recorded
     // When we asked the traveller to rate the trip (sent once, after it ends).
     rateNudgedAt: { type: Date },
     // Co-travellers who joined this pass through the owner's share link

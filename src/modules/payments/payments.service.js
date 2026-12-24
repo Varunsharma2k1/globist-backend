@@ -60,7 +60,7 @@ async function confirmByOrder(orderId, paymentId) {
 async function failByOrder(orderId) {
   const booking = await Booking.findOneAndUpdate(
     { 'payment.orderId': orderId, status: 'pending' },
-    { $set: { status: 'cancelled', cancelledBy: 'system', 'payment.status': 'failed' } },
+    { $set: { status: 'cancelled', cancelledBy: 'system', cancelledAt: new Date(), 'payment.status': 'failed' } },
     { new: true }
   );
   if (booking) {
