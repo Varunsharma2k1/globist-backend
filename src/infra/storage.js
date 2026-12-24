@@ -152,6 +152,29 @@ async function deleteKeys({ keys, bucket = 'media' }) {
   }
 }
 
+/**
+ * A link that opens one PRIVATE file (raw bucket) for a limited time, e.g.
+ * a chat photo. R2: a presigned GET. Local disk: this API's own route with
+ * an HMAC signature (see /api/media/local-file). Forwarded or leaked links
+ * stop working once they expire.
+ */
+async function signedGetUrl({ key, bucket = 'raw', expiresIn = 24 * 3600 }) {
+  const client = getS3();
+  if (!client) {
+    const exp = Math.floor(Date.now() / 1000) + expiresIn;
+    const sig = localFileSignature(bucket, key, exp);
+    return `/api/media/local-file/${bucket}/${encodeURIComponent(key)}?exp=${exp}&sig=${sig}`;
+  }
+  const { GetObjectCommand } = require('@aws-sdk/client-s3');
+  const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
+  return getSignedUrl(client, new GetObjectCommand({ Bucket: bucketName(bucket), Key: key }), { expiresIn });
+}
+
+/** HMAC for local signed links (keyed by the server's secret, so links can't be forged). */
+function localFileSignature(bucket, key, exp) {
+  return require('crypto').createHmac('sha256', env.auth.jwtSecret).update(`${bucket}:${key}:${exp}`).digest('hex');
+}
+
 /** Public URL for something in the media bucket. */
 function publicUrl(key) {
   if (env.features.storage && env.storage.cdnBaseUrl) return `${env.storage.cdnBaseUrl.replace(/\/$/, '')}/${key}`;
@@ -179,6 +202,8 @@ module.exports = {
   listKeys,
   deleteKeys,
   publicUrl,
+  signedGetUrl,
+  localFileSignature,
   localPath,
   health,
   getS3,

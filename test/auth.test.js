@@ -342,9 +342,11 @@ test('username is unique and validated; website is normalized', async () => {
   assert.equal((await put({ username: '.dot' }, b.token)).status, 400);
   assert.equal((await put({ website: 'not a site' }, b.token)).status, 400);
   assert.equal((await put({ website: 'javascript:alert(1)' }, b.token)).status, 400);
-  const cleared = await put({ username: '', website: '' }, a.token);
+  // Everyone keeps a username: it can't be emptied (the website can).
+  assert.equal((await put({ username: '' }, a.token)).status, 400);
+  const cleared = await put({ website: '' }, a.token);
   assert.equal(cleared.status, 200);
-  assert.equal(cleared.data.username, undefined);
+  assert.equal(cleared.data.username, handle);
   assert.equal(cleared.data.website, '');
 });
 

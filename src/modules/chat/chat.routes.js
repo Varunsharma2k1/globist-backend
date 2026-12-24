@@ -3,6 +3,9 @@ const router = express.Router();
 const { auth } = require('../../shared/middleware/auth');
 const chat = require('./chat.service');
 const share = require('./share.service');
+const rateLimit = require('../../shared/middleware/rateLimit');
+
+const limitShare = rateLimit({ name: 'item-share', max: 20 });
 
 router.use(auth);
 
@@ -70,6 +73,28 @@ router.post(
     await chat.checkSendRate(req.user._id);
     const { message } = await chat.sendMessage(req.params.id, req.user._id, req.body);
     res.status(201).json({ message });
+  })
+);
+
+// POST /api/chat/share  { kind: 'trip'|'stay', id, userIds?, conversationIds?, text?, clientId? }
+// Sends a trip or a stay into chats (the "send to" sheet), like tapes.
+// → 200 { sent: [{ conversationId, message }], failed: [{ ..., reason }] }
+router.post(
+  '/share',
+  limitShare,
+  wrap(async (req, res) => {
+    const { kind, id, ...body } = req.body || {};
+    res.json(await share.shareItem(req.user._id, { kind, id }, body));
+  })
+);
+
+// DELETE /api/chat/conversations/:id/messages/:messageId?for=everyone|me
+// everyone = only your own message, wiped for all; me = hidden just for you.
+router.delete(
+  '/conversations/:id/messages/:messageId',
+  wrap(async (req, res) => {
+    const forEveryone = req.query.for === 'everyone';
+    res.json(await chat.deleteMessage(req.params.id, req.user._id, req.params.messageId, { forEveryone }));
   })
 );
 
