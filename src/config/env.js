@@ -140,6 +140,7 @@ const env = {
     accessKeyId: str('AWS_ACCESS_KEY_ID'),
     secretAccessKey: str('AWS_SECRET_ACCESS_KEY'),
     from: str('EMAIL_FROM', 'TripTape <no-reply@triptape.app>'),
+    partnerInbox: str('PARTNER_INBOX'), // where new partner enquiries are emailed (optional)
   },
   maps: { googleApiKey: str('GOOGLE_MAPS_API_KEY') },
 
@@ -214,7 +215,7 @@ env.features = {
   kyc: Boolean(env.kyc.cashfreeClientId && env.kyc.cashfreeClientSecret),
   email: Boolean(
     (env.email.smtpHost && env.email.smtpUser && env.email.smtpPass) ||
-      (env.email.accessKeyId && env.email.secretAccessKey)
+    (env.email.accessKeyId && env.email.secretAccessKey)
   ),
   maps: Boolean(env.maps.googleApiKey),
   sentry: Boolean(env.sentry.dsn),

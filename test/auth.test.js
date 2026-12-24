@@ -24,7 +24,10 @@ mailer.sendEmail = async (msg) => {
 // Reset codes are emailed after the reply goes out: wait for one to land.
 const mailFor = async (to, { since = 0, subject = /reset code/ } = {}) => {
   for (let i = 0; i < 100; i++) {
-    const hit = sentMail.slice(since).filter((m) => m.to === to && subject.test(m.subject)).pop();
+    const hit = sentMail
+      .slice(since)
+      .filter((m) => m.to === to && subject.test(m.subject))
+      .pop();
     if (hit) return hit;
     await new Promise((r) => setTimeout(r, 10));
   }

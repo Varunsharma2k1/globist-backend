@@ -88,10 +88,18 @@ test('PAN + bank checked, names must match, PAN locked and unique', async () => 
   const p = await partner();
   assert.equal((await call('PUT', '/agency/payout', { ...GOOD, pan: 'ABCPV12' }, p.token)).data.code, 'INVALID_PAN');
   assert.equal((await call('PUT', '/agency/payout', { ...GOOD, ifsc: 'HDFC1234' }, p.token)).data.code, 'INVALID_IFSC');
-  assert.equal((await call('PUT', '/agency/payout', { ...GOOD, pan: 'ABCPV1234Z' }, p.token)).data.code, 'PAN_NOT_VERIFIED');
+  assert.equal(
+    (await call('PUT', '/agency/payout', { ...GOOD, pan: 'ABCPV1234Z' }, p.token)).data.code,
+    'PAN_NOT_VERIFIED'
+  );
 
   // Account in someone else's name: refused, and we don't say whose.
-  const mismatch = await call('PUT', '/agency/payout', { ...GOOD, pan: 'ABCPV5555D', accountNumber: '111111111' }, p.token);
+  const mismatch = await call(
+    'PUT',
+    '/agency/payout',
+    { ...GOOD, pan: 'ABCPV5555D', accountNumber: '111111111' },
+    p.token
+  );
   assert.equal(mismatch.data.code, 'NAME_MISMATCH');
   assert.ok(!mismatch.data.message.includes('RAHUL') && !mismatch.data.message.includes('ASHA'));
 
@@ -108,13 +116,23 @@ test('PAN + bank checked, names must match, PAN locked and unique', async () => 
   // The PAN can't be swapped, and can't be reused by another business.
   assert.equal((await call('PUT', '/agency/payout', { ...GOOD, pan: 'ABCPV6666D' }, p.token)).data.code, 'PAN_LOCKED');
   const other = await partner();
-  assert.equal((await call('PUT', '/agency/payout', { ...GOOD, pan: 'ABCPV5555D' }, other.token)).data.code, 'PAN_IN_USE');
+  assert.equal(
+    (await call('PUT', '/agency/payout', { ...GOOD, pan: 'ABCPV5555D' }, other.token)).data.code,
+    'PAN_IN_USE'
+  );
 });
 
 test('an approved business still needs payout details before publishing', async () => {
   const p = await partner();
   await Agency.updateOne({ owner: p.user._id }, { isVerified: true });
-  const trip = { name: 'Hampta Pass Trek', pricePerPerson: 12000, duration: 5, difficulty: 'moderate', status: 'live' };
+  const trip = {
+    name: 'Hampta Pass Trek',
+    pricePerPerson: 12000,
+    duration: 5,
+    difficulty: 'moderate',
+    status: 'live',
+    itinerary: [{ title: 'Manali to Chika' }],
+  };
   assert.equal((await call('POST', '/agency/trips', trip, p.token)).data.code, 'PAYOUT_REQUIRED');
   await Agency.updateOne({ owner: p.user._id }, { 'payout.status': 'verified' });
   assert.equal((await call('POST', '/agency/trips', trip, p.token)).status, 201);

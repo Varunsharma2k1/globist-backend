@@ -484,7 +484,7 @@ test('business names are unique, partner ID is given once, what you run is fixed
   assert.deepEqual(again.data.kinds, ['stays']);
 });
 
-test("chat with a business: the customer sees the business, the owner sees the customer", async () => {
+test('chat with a business: the customer sees the business, the owner sees the customer', async () => {
   const owner = await newUser('agency');
   await call('PUT', '/agency/me', await verifiedProfile(owner.token, { name: 'Hill Hostel Co' }), owner.token);
   const me = (await call('GET', '/agency/me', null, owner.token)).data.agency;
@@ -498,7 +498,12 @@ test("chat with a business: the customer sees the business, the owner sees the c
   assert.equal(String(opened.data.conversation.agency._id), String(me._id));
 
   const convId = opened.data.conversation._id;
-  await call('POST', `/chat/conversations/${convId}/messages`, { text: 'Hi, beds free?', clientId: `c-${Date.now()}` }, customer.token);
+  await call(
+    'POST',
+    `/chat/conversations/${convId}/messages`,
+    { text: 'Hi, beds free?', clientId: `c-${Date.now()}` },
+    customer.token
+  );
 
   const ownerInbox = (await call('GET', '/chat/conversations', null, owner.token)).data.conversations;
   const row = ownerInbox.find((c) => String(c._id) === String(convId));

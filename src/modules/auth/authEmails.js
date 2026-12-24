@@ -82,8 +82,10 @@ function passwordChangedEmail({ when = new Date() } = {}) {
       preheader: `Your password was changed on ${at} IST.`,
       heading: 'Your password was changed',
       bodyHtml:
-        p(`Your ${BRAND} password was changed on <strong style="color:${INK};">${escape(at)} IST</strong>, ` +
-          'and every device was signed out.') +
+        p(
+          `Your ${BRAND} password was changed on <strong style="color:${INK};">${escape(at)} IST</strong>, ` +
+            'and every device was signed out.'
+        ) +
         p("If this was you, there's nothing else to do.") +
         p(
           `<strong style="color:${INK};">Wasn't you?</strong> Reset your password now from the ${BRAND} sign-in ` +
