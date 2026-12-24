@@ -7,12 +7,16 @@
  *   GET   /me
  *   GET   /overview
  *   GET   /usage?range=24h|7d|30d
- *   GET   /businesses?filter=waiting|approved|all&search=&page=
+ *   GET   /businesses?filter=waiting|approved|declined|all&search=&page=
  *   GET   /businesses/:id
  *   POST  /businesses/:id/approve          see admin.businesses.js
+ *   POST  /businesses/:id/reject { reason }
  *   POST  /businesses/:id/revoke
+ *   POST  /businesses/:id/delete { name }  for good; refused when it has bookings
  *   PATCH /listings/:kind/:id { status }   kind: trip | stay, status: live | paused
- *   GET   /users /trip-bookings /stay-bookings /problems /enquiries /activity   (?page=&search=)
+ *   GET   /trip-bookings /stay-bookings    ?filter=cancelled|refunds&page=
+ *   POST  /bookings/:kind/:id/refunded { ref }  records a refund already sent by hand
+ *   GET   /users /problems /enquiries /activity   (?page=&search=)
  *   PATCH /problems/:id { status }
  */
 const express = require('express');
@@ -20,6 +24,7 @@ const rateLimit = require('../../shared/middleware/rateLimit');
 const { asyncHandler } = require('../../shared/http');
 const auth = require('./admin.auth');
 const businesses = require('./admin.businesses');
+const bookings = require('./admin.bookings');
 const reports = require('./admin.reports');
 
 const router = express.Router();
@@ -85,14 +90,38 @@ router.post(
   '/businesses/:id/revoke',
   send((req) => businesses.revoke(req.admin, req.params.id))
 );
+router.post(
+  '/businesses/:id/reject',
+  send((req) => businesses.reject(req.admin, req.params.id, req.body?.reason))
+);
+router.post(
+  '/businesses/:id/delete',
+  send((req) => businesses.remove(req.admin, req.params.id, req.body?.name))
+);
 router.patch(
   '/listings/:kind/:id',
   send((req) => businesses.setListing(req.admin, req.params.kind, req.params.id, req.body?.status))
 );
 
 router.get('/users', list(reports.users));
-router.get('/trip-bookings', list(reports.tripBookings));
-router.get('/stay-bookings', list(reports.stayBookings));
+for (const kind of ['trip', 'stay']) {
+  router.get(
+    `/${kind}-bookings`,
+    list((p, req) => bookings.list(kind, req.query.filter, p))
+  );
+}
+router.post(
+  '/bookings/:kind/:id/refunded',
+  send(async (req) => {
+    const booking = await bookings.markRefunded(req.params.kind, req.params.id, req.body?.ref);
+    await auth.log(req.admin, 'Recorded a refund', {
+      target: booking.user?.name || 'Deleted user',
+      targetId: booking._id,
+      details: `₹${booking.refund.amount.toLocaleString('en-IN')}, ${booking.refund.ref}`,
+    });
+    return booking;
+  })
+);
 router.get('/problems', list(reports.problems));
 router.get('/enquiries', list(reports.enquiries));
 router.get('/activity', list(reports.activity));

@@ -7,13 +7,19 @@ const { HttpError } = require('../../shared/http');
 const Agency = require('../trips/agency.model');
 const Trip = require('../trips/trip.model');
 const catalog = require('../trips/catalogCache');
-const { Stay } = require('../stays/stay.models');
+const { Stay, StayBooking, StayNight } = require('../stays/stay.models');
+const Booking = require('../booking/booking.model');
+const Reel = require('../reels/reel.model');
+const User = require('../users/user.model');
+const Conversation = require('../chat/conversation.model');
+const { Plan, PlanItem } = require('../plans/plan.models');
+const { CommunityPost } = require('../communities/community.models');
 const { refreshStartingPrice } = require('../agencyPortal/agencyPortal.service');
 const { assertPublishable } = require('../agencyPortal/payout.service');
 const { log } = require('./admin.auth');
 
 const FIELDS = [
-  '+phone +gstin +revokedAt name code description location categories kinds isVerified owner phoneVerified submittedAt revokedAt payout.status createdAt',
+  '+phone +gstin +revokedAt +rejectedAt +rejectReason name code description location categories kinds isVerified owner phoneVerified submittedAt payout.status createdAt',
   ...Agency.PAYOUT_FIELDS,
 ].join(' ');
 const SIGNED_UP = { owner: { $type: 'objectId' } };
@@ -22,11 +28,12 @@ const FILTERS = {
   waiting: {
     ...SIGNED_UP,
     $or: [
-      { isVerified: { $ne: true }, revokedAt: null },
+      { isVerified: { $ne: true }, revokedAt: null, rejectedAt: null },
       { isVerified: true, 'payout.status': 'review' },
     ],
   },
   approved: { isVerified: true },
+  declined: { isVerified: { $ne: true }, $or: [{ rejectedAt: { $ne: null } }, { revokedAt: { $ne: null } }] },
   all: {},
 };
 const MODELS = { trip: Trip, stay: Stay };
@@ -76,6 +83,8 @@ const summary = (a) => ({
   kinds: a.kinds?.length ? a.kinds : ['trips'],
   approved: a.isVerified === true,
   revokedAt: a.revokedAt,
+  rejectedAt: a.rejectedAt,
+  rejectReason: a.rejectReason,
   submittedAt: a.submittedAt || a.createdAt,
   owner: a.owner && { name: a.owner.name, email: a.owner.email },
   payoutStatus: a.payout?.status || null,
@@ -174,7 +183,7 @@ async function approve(admin, id, body = {}) {
         isVerified: true,
         ...(status === 'review' && { 'payout.status': 'verified', 'payout.verifiedAt': new Date() }),
       },
-      $unset: { revokedAt: 1 },
+      $unset: { revokedAt: 1, rejectedAt: 1, rejectReason: 1 },
     }
   );
   if (!updated.matchedCount) {
@@ -230,4 +239,76 @@ async function setListing(admin, kind, id, status) {
   return get(String(item.agency));
 }
 
-module.exports = { list, get, approve, revoke, setListing, FILTERS };
+/** Looked at and not approved. It leaves the waiting list until the partner changes something. */
+async function reject(admin, id, reason) {
+  const note = typeof reason === 'string' ? reason.trim().slice(0, 300) : '';
+  if (!note) throw new HttpError(400, 'Write why, so you remember later');
+  const agency = await Agency.findOneAndUpdate(
+    { _id: objectId(id, 'Business'), isVerified: { $ne: true } },
+    { $set: { rejectedAt: new Date(), rejectReason: note } }
+  );
+  if (!agency) throw new HttpError(409, 'Only a business that isn’t approved can be turned down');
+  await log(admin, 'Didn’t approve a business', { target: agency.name, targetId: agency._id, details: note });
+  return get(id);
+}
+
+/**
+ * Deletes a business with its trips and stays, for good. Its owner's account
+ * stays. Refused when travellers' own records depend on it: those businesses
+ * can be hidden by removing the approval.
+ */
+async function remove(admin, id, name) {
+  const agency = await Agency.findById(objectId(id, 'Business'));
+  if (!agency) throw new HttpError(404, 'Business not found');
+  if (name !== agency.name) throw new HttpError(400, 'Type the business name exactly to delete it');
+  const agencyId = agency._id;
+  const [trips, stays] = await Promise.all([
+    Trip.distinct('_id', { agency: agencyId }),
+    Stay.distinct('_id', { agency: agencyId }),
+  ]);
+  const inTrips = { $in: trips };
+  const inStays = { $in: stays };
+  if (
+    (await Booking.exists({ $or: [{ agency: agencyId }, { trip: inTrips }] })) ||
+    (await StayBooking.exists({ $or: [{ agency: agencyId }, { stay: inStays }] }))
+  ) {
+    throw new HttpError(
+      409,
+      'It has bookings, and those records must be kept. Hide it instead by removing its approval',
+      'HAS_BOOKINGS'
+    );
+  }
+  if (
+    (await PlanItem.exists({ trip: inTrips })) ||
+    (await Plan.exists({ 'decided.trip': inTrips })) ||
+    (await CommunityPost.exists({ 'buddy.trip': inTrips }))
+  ) {
+    throw new HttpError(
+      409,
+      'Travellers are using its trips in a group plan or community post. Hide it instead by removing its approval',
+      'IN_USE'
+    );
+  }
+
+  // Hidden first, so a failure halfway never leaves half a business on show.
+  await Agency.updateOne({ _id: agencyId }, { $set: { isVerified: false } });
+  await Reel.updateMany(
+    { $or: [{ agency: agencyId }, { trip: inTrips }, { stay: inStays }] },
+    { $unset: { agency: 1, agencyCode: 1, trip: 1, stay: 1 } }
+  );
+  await User.updateMany({ wishlist: inTrips }, { $pull: { wishlist: inTrips } });
+  await Conversation.updateMany({ agency: agencyId }, { $unset: { agency: 1 } });
+  await StayNight.deleteMany({ stay: inStays });
+  await Trip.deleteMany({ agency: agencyId });
+  await Stay.deleteMany({ agency: agencyId });
+  await Agency.deleteOne({ _id: agencyId });
+  await catalog.clear();
+  await log(admin, 'Deleted a business', {
+    target: agency.name,
+    targetId: agencyId,
+    details: `with ${trips.length} trips and ${stays.length} stays`,
+  });
+  return { deleted: true };
+}
+
+module.exports = { list, get, approve, reject, revoke, remove, setListing, FILTERS };

@@ -130,6 +130,7 @@ async function save(user, body) {
     }
     throw err;
   }
+  await Agency.reviewAgain(agency._id);
   return summary(agency);
 }
 

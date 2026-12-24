@@ -304,6 +304,7 @@ router.patch('/:id/cancel', auth, async (req, res, next) => {
     const wasConfirmed = booking.status === 'confirmed';
     booking.status = 'cancelled';
     booking.cancelledBy = 'traveller';
+    booking.cancelledAt = new Date();
     await booking.save();
     await seats.release(booking);
     await undoRewards(booking, { wasConfirmed });

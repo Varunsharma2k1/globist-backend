@@ -45,6 +45,9 @@ const agencySchema = new mongoose.Schema(
     phoneVerified: { type: Boolean, default: false },
     submittedAt: { type: Date },
     revokedAt: { type: Date, select: false }, // when we took its approval back (admin area)
+    // Looked at and not approved (admin area). Cleared when the partner changes their details.
+    rejectedAt: { type: Date, select: false },
+    rejectReason: { type: String, select: false, maxlength: 300 }, // our own note
     // Where booking money is paid out, checked by KYC (PAN + bank, names must
     // match). Never the full PAN or account number: masked for display, keyed
     // hashes (select: false) to spot one PAN behind several businesses.
@@ -117,4 +120,8 @@ Agency.codeFor = async function codeFor(agency) {
   }
   return (await Agency.findById(id).select('code').lean())?.code;
 };
+
+/** The partner changed their details: a business we didn't approve goes back to waiting for review. */
+Agency.reviewAgain = (id) => Agency.updateOne({ _id: id }, { $unset: { rejectedAt: 1, rejectReason: 1 } });
+
 module.exports = Agency;
