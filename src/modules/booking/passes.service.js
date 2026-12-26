@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Booking = require('./booking.model');
 const { HttpError } = require('../../shared/http');
-const { publicBase } = require('../../shared/publicLinks');
+const { publicBase, appLink } = require('../../shared/publicLinks');
 const notifications = require('../notifications/notifications.service');
 const { ticketFields } = require('./ticketFields');
 
@@ -57,7 +57,7 @@ async function createInvite(bookingId, userId, req) {
   return {
     token,
     expiresAt,
-    appUrl: `triptape://passes/join/${token}`,
+    appUrl: appLink(`passes/join/${token}`),
     webUrl: base ? `${base}/p/${token}` : null,
     tripTitle: b.trip?.title || b.trip?.name || 'our trip',
     seatsLeft: seats - b.companions.length,

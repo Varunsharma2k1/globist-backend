@@ -14,7 +14,7 @@ router.post(
   rateLimit({ name: 'engagement', max: 60 }),
   asyncHandler(async (req, res) => {
     const views = Array.isArray(req.body?.views) ? req.body.views.slice(0, 200) : null;
-    if (!views) throw new HttpError(400, 'views must be an array of reel ids');
+    if (!views) throw new HttpError(400, 'views must be an array of tape ids');
     res.json({ accepted: await service.recordViews(views.map(String)) });
   })
 );

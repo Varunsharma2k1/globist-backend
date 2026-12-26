@@ -131,7 +131,10 @@ router.post(
 );
 
 // Payments: see admin.payments.js. Every money action is written to the activity log.
-router.get('/payments/reconciliation', send((req) => adminPayments.reconciliation(req.query.hours)));
+router.get(
+  '/payments/reconciliation',
+  send((req) => adminPayments.reconciliation(req.query.hours))
+);
 router.get('/payments/refunds/failed', list(adminPayments.failedRefunds));
 router.get('/payments/webhooks/dead', list(adminPayments.deadWebhooks));
 router.post(
@@ -150,7 +153,11 @@ router.post(
   '/payments/webhooks/:id/retry',
   send(async (req) => {
     const event = await adminPayments.reviveWebhook(req.params.id);
-    await auth.log(req.admin, 'Retried a payment webhook', { target: event.type, targetId: event._id, details: event.status });
+    await auth.log(req.admin, 'Retried a payment webhook', {
+      target: event.type,
+      targetId: event._id,
+      details: event.status,
+    });
     return event;
   })
 );

@@ -498,7 +498,7 @@ payments.
 | `GET /api/payments`, `GET /api/payments/:id` | payment history, and one payment with its attempts and refunds |
 | `GET /api/payments/config` | gateway, public key id, and whether trips/stays are paid online. Never a secret. |
 | `POST /api/payments/webhook` | Razorpay webhooks (no login, signature checked) |
-| `POST /api/payments/mock/confirm` | development only, without keys: "the traveller paid" |
+| `POST /api/payments/mock/confirm` | without keys, on your computer or staging (never production): "the traveller paid" |
 | `GET /api/admin/payments/reconciliation?hours=` | the books check |
 | `GET /api/admin/payments/refunds/failed`, `…/webhooks/dead` | money that needs a person |
 | `POST /api/admin/payments/refunds/:id/retry`, `…/webhooks/:id/retry` | try again (a refund retry asks Razorpay first) |
@@ -545,6 +545,27 @@ reconciliation.
 - `npm test` runs everything. `test/payments.test.js` covers the 20 payment
   scenarios against a fake Razorpay (no network, no money).
   `test/tripPaymentPolicy.test.js` covers the policy maths.
+  `test/stagingPayments.test.js` books and pays a trip on a server set up
+  like staging.
+
+### Testing payments on staging (the TripTape Test app)
+
+Staging (`triptape-api-staging` in render.yaml) has `TRIPS_PAY_ONLINE` and
+`STAYS_PAY_ONLINE` on, so every booking goes through checkout. No real money
+moves there in either of its two modes:
+
+| Staging has | What the tester sees | Works in |
+|---|---|---|
+| no Razorpay keys | a "Test payment" box: tap Pay and the booking confirms | the Test app, and Expo Go |
+| Razorpay **test** keys (`rzp_test_…`) | the real Razorpay sheet. Pay with UPI ID `success@razorpay` (or `failure@razorpay` to try a failed payment), or a card from Razorpay's "Test Card Details" docs page | the Test app only (Razorpay is native code) |
+
+Safety nets:
+- The server refuses to start with **live** keys (`rzp_live_…`) anywhere but
+  the real production server (`src/config/env.js`).
+- `POST /api/payments/mock/confirm` answers 404 on the real production server.
+- Staging has no worker or Redis, so the API runs the payment jobs (expired
+  holds, refunds, reconciliation) every minute while it's awake. On the free
+  plan it sleeps after 15 minutes idle; jobs catch up when it wakes.
 
 ---
 

@@ -8,6 +8,10 @@
 #   triptape-redis   Redis   cache, rate limits, seat holds, job queue
 #   triptape-worker  worker  transcoding, view-count flush, notifications, news,
 #                            payment jobs (refunds, hold expiry, reconciliation)
+#
+#   triptape-api-staging  web  the TEST copy (branch `staging`), used by the
+#                              "TripTape Test" app. Its own database and keys;
+#                              no Redis or worker (see its comments below).
 services:
   - type: web
     name: triptape-api
@@ -144,3 +148,105 @@ services:
         fromService: { type: web, name: triptape-api, envVarKey: TRIPS_PAY_ONLINE }
       - key: STAYS_PAY_ONLINE
         fromService: { type: web, name: triptape-api, envVarKey: STAYS_PAY_ONLINE }
+
+  # ── Staging: the test copy ────────────────────────────────────────────
+  # Same code as production, deployed from the `staging` branch. The
+  # "TripTape Test" app talks to it. It has its own database, media buckets
+  # and Razorpay TEST keys, so nothing done here reaches real users or real
+  # money. Secrets marked `sync: false` are typed into the Render dashboard
+  # on this service, like production's.
+  #
+  # Keep its settings the same as production's, so a change that works here
+  # works there too. Only the keys, buckets and database differ.
+  #
+  # Free plan: it sleeps after 15 minutes without requests, and the first
+  # request after that takes about a minute. Free hours (750/month) are shared
+  # with every other free service in the workspace, production included.
+  #
+  # No Redis: Render allows one free Redis per workspace and production uses
+  # it (sharing it would let this copy pick up production's jobs). Without
+  # REDIS_URL the server runs every background job itself (holds,
+  # notifications, transcoding) and keeps caches in memory, which is fine for
+  # one test server. For the same reason there's no worker service.
+  - type: web
+    name: triptape-api-staging
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    region: singapore
+    plan: free
+    branch: staging
+    autoDeployTrigger: checksPass
+    healthCheckPath: /api/health
+    envVars:
+      # Runs exactly like production (same strict checks)...
+      - key: NODE_ENV
+        value: production
+      # ...but knows it's the test copy: demo tools allowed, and links open
+      # the Test app (triptape-staging://). See src/config/env.js.
+      - key: APP_ENV
+        value: staging
+      - key: PORT
+        value: 5001
+      # "Mark trip as completed" and similar, for trying flows end to end.
+      - key: DEMO_TOOLS
+        value: 'true'
+      # 'true' fills an EMPTY database with demo trips/agencies and demo
+      # logins that share one known password (printed in the server log).
+      # Handy for testing, but anyone with that password can sign in as the
+      # demo users on this server. Test data only, never real people.
+      - key: SEED_ON_EMPTY
+        value: 'false'
+      - key: JWT_SECRET
+        generateValue: true # its own secret: production sign-ins don't work here
+      # Same Atlas cluster as production, a different database name, e.g.
+      # mongodb+srv://user:pass@cluster.mongodb.net/triptape_staging
+      - key: MONGO_URI
+        sync: false
+      # Same value as production's.
+      - key: CLIENT_ORIGIN
+        sync: false
+      # The same web client ID as production works here.
+      - key: GOOGLE_OAUTH_CLIENT_IDS
+        sync: false
+      # Posting tapes needs R2 here too: this server's own disk is wiped every
+      # time it sleeps or redeploys. Use separate buckets (e.g.
+      # triptape-staging-raw / triptape-staging-media), never production's.
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_RAW_BUCKET
+        sync: false
+      - key: R2_MEDIA_BUCKET
+        sync: false
+      - key: CDN_BASE_URL
+        sync: false
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false
+      # Errors show up in Sentry under the "staging" environment.
+      - key: SENTRY_DSN
+        sync: false
+      - key: ADMIN_API_KEY
+        sync: false
+      # ANTHROPIC_API_KEY is left out on purpose: live region news and the
+      # daily facts would double the Claude bill. Add it here to test those.
+      #
+      # Razorpay TEST keys only (rzp_test_…); the webhook goes to
+      # https://<this service>.onrender.com/api/payments/webhook. Blank =
+      # pretend payments (mock mode), which also work on staging.
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      # Payments ON here (production keeps them off until go-live), so every
+      # booking goes through checkout and the whole flow can be tested. With
+      # no Razorpay keys the app shows a pretend checkout; with test keys it
+      # opens the real Razorpay sheet (test cards/UPI, no money moves).
+      - key: TRIPS_PAY_ONLINE
+        value: 'true'
+      - key: STAYS_PAY_ONLINE
+        value: 'true'

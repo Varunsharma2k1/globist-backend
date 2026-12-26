@@ -83,7 +83,10 @@ async function reserve(refund) {
       refundReservations: { $ne: refund._id },
       refundsDone: { $ne: refund._id },
       $expr: {
-        $gte: [{ $subtract: [{ $subtract: ['$amountCaptured', '$amountRefunded'] }, '$amountRefundPending'] }, refund.amount],
+        $gte: [
+          { $subtract: [{ $subtract: ['$amountCaptured', '$amountRefunded'] }, '$amountRefundPending'] },
+          refund.amount,
+        ],
       },
     },
     { $inc: { amountRefundPending: refund.amount, version: 1 }, $push: { refundReservations: refund._id } },
@@ -100,12 +103,18 @@ async function settleReservation(refund, processed) {
   await Payment.updateOne(
     { _id: refund.payment, refundReservations: refund._id },
     {
-      $inc: { amountRefundPending: -refund.amount, ...(processed ? { amountRefunded: refund.amount } : {}), version: 1 },
+      $inc: {
+        amountRefundPending: -refund.amount,
+        ...(processed ? { amountRefunded: refund.amount } : {}),
+        version: 1,
+      },
       $pull: { refundReservations: refund._id },
       $push: { refundsDone: refund._id },
     }
   );
-  await states.refreshRefundState(refund.payment, { note: `refund ${refund._id} ${processed ? 'processed' : 'released'}` });
+  await states.refreshRefundState(refund.payment, {
+    note: `refund ${refund._id} ${processed ? 'processed' : 'released'}`,
+  });
 }
 
 /** Claims a refund for sending (so two workers never send the same one at once). */
@@ -139,7 +148,12 @@ async function send(refundId, now = new Date()) {
       (await alreadyAtGateway(refund)) ||
       (await razorpay.refund(refund.razorpayPaymentId, refund.amount, {
         receipt: String(refund._id),
-        notes: { refundId: String(refund._id), kind: refund.kind, bookingId: String(refund.booking), reason: refund.reason },
+        notes: {
+          refundId: String(refund._id),
+          kind: refund.kind,
+          bookingId: String(refund.booking),
+          reason: refund.reason,
+        },
       }));
     if (gateway.status === 'processed') return markProcessed(refund, gateway, 'api');
     if (gateway.status === 'failed') return retryOrFail(refund, 'Razorpay could not process the refund');
@@ -235,10 +249,13 @@ async function retryFailed(refundId, { note } = {}) {
   const old = await Refund.findById(refundId);
   if (!old) throw new HttpError(404, 'Refund not found');
   if (old.status !== 'failed') throw new HttpError(409, 'Only a failed refund can be retried', 'REFUND_NOT_FAILED');
-  if (old.refused) throw new HttpError(409, 'This refund was more than the payment had left, so it was never sent', 'REFUND_REFUSED');
+  if (old.refused)
+    throw new HttpError(409, 'This refund was more than the payment had left, so it was never sent', 'REFUND_REFUSED');
   const atGateway = await alreadyAtGateway(old);
-  if (atGateway?.status === 'processed') return { refund: await lateSuccess(old, atGateway, 'admin'), alreadyDone: true };
-  if (atGateway) throw new HttpError(409, 'Razorpay is still processing this refund. Check again later.', 'REFUND_IN_PROGRESS');
+  if (atGateway?.status === 'processed')
+    return { refund: await lateSuccess(old, atGateway, 'admin'), alreadyDone: true };
+  if (atGateway)
+    throw new HttpError(409, 'Razorpay is still processing this refund. Check again later.', 'REFUND_IN_PROGRESS');
   const payment = await Payment.findById(old.payment);
   const refund = await request({
     payment,
@@ -257,7 +274,11 @@ async function retryOrFail(refund, message) {
   const updated = await Refund.findOneAndUpdate(
     { _id: refund._id, status: { $in: ['pending', 'processing'] } },
     {
-      $set: { status: 'pending', lastError: message, nextAttemptAt: new Date(Date.now() + backoffMs(refund.attempts || 1)) },
+      $set: {
+        status: 'pending',
+        lastError: message,
+        nextAttemptAt: new Date(Date.now() + backoffMs(refund.attempts || 1)),
+      },
       $unset: { lockedUntil: 1, razorpayRefundId: 1 },
       $push: { history: { from: refund.status, to: 'pending', source: 'retry', note: message } },
     },
@@ -310,7 +331,9 @@ async function onGatewayRefund(entity, eventType) {
  * about ones that have been processing for an hour without a webhook.
  */
 async function sweep(now = new Date(), { limit = 50 } = {}) {
-  const due = await Refund.find({ status: 'pending', nextAttemptAt: { $lte: now } }).select('_id').limit(limit);
+  const due = await Refund.find({ status: 'pending', nextAttemptAt: { $lte: now } })
+    .select('_id')
+    .limit(limit);
   for (const r of due) await send(r._id, now);
   const slow = await Refund.find({ status: 'processing', nextAttemptAt: { $lte: now } }).limit(limit);
   for (const r of slow) {
@@ -319,7 +342,11 @@ async function sweep(now = new Date(), { limit = 50 } = {}) {
       if (!gateway) continue;
       if (gateway.status === 'processed') await markProcessed(r, gateway, 'reconcile');
       else if (gateway.status === 'failed') await retryOrFail(r, 'Razorpay could not process the refund');
-      else await Refund.updateOne({ _id: r._id, status: 'processing' }, { $set: { nextAttemptAt: new Date(now.getTime() + POLL_MS) } });
+      else
+        await Refund.updateOne(
+          { _id: r._id, status: 'processing' },
+          { $set: { nextAttemptAt: new Date(now.getTime() + POLL_MS) } }
+        );
     } catch (err) {
       logger.warn('refund status check failed', { refund: String(r._id), err: err.message });
     }
@@ -365,4 +392,14 @@ const publicView = (r) => ({
   processedAt: r.processedAt,
 });
 
-module.exports = { request, refundAcross, send, sweep, onGatewayRefund, markProcessed, retryFailed, publicView, MAX_ATTEMPTS };
+module.exports = {
+  request,
+  refundAcross,
+  send,
+  sweep,
+  onGatewayRefund,
+  markProcessed,
+  retryFailed,
+  publicView,
+  MAX_ATTEMPTS,
+};

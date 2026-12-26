@@ -262,7 +262,8 @@ function paymentPolicy(value) {
   if (value === null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) throw bad('Payment settings are not valid');
   const overdue = value.overdue;
-  if (overdue !== undefined && overdue !== null && typeof overdue !== 'object') throw bad('Overdue settings are not valid');
+  if (overdue !== undefined && overdue !== null && typeof overdue !== 'object')
+    throw bad('Overdue settings are not valid');
   const out = clean({
     partialEnabled: bool(value.partialEnabled, 'Allow part payment'),
     fullPaymentRequired: bool(value.fullPaymentRequired, 'Full payment required'),

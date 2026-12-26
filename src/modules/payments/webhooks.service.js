@@ -23,7 +23,7 @@ const { WebhookEvent } = require('./payment.models');
 
 const MAX_ATTEMPTS = 10;
 const LOCK_MS = 60000;
-const backoffMs = (attempts) => Math.min(2 ** attempts, 240) * 60000 / 4; // 30 s, 1, 2, 4 … min, max 1 h
+const backoffMs = (attempts) => (Math.min(2 ** attempts, 240) * 60000) / 4; // 30 s, 1, 2, 4 … min, max 1 h
 
 const PAYMENT_EVENTS = ['payment.authorized', 'payment.captured', 'payment.failed', 'order.paid'];
 const REFUND_EVENTS = ['refund.created', 'refund.processed', 'refund.failed'];
@@ -91,7 +91,11 @@ async function processEvent(eventId, now = new Date()) {
     );
   } catch (err) {
     const dead = event.attempts >= MAX_ATTEMPTS;
-    (dead ? logger.error : logger.warn)('webhook processing failed', { event: event.eventId, type: event.type, err: err.message });
+    (dead ? logger.error : logger.warn)('webhook processing failed', {
+      event: event.eventId,
+      type: event.type,
+      err: err.message,
+    });
     return WebhookEvent.findOneAndUpdate(
       { _id: event._id },
       {

@@ -47,7 +47,8 @@ async function openPayment({ kind, booking, user, stage, option, amount, expires
   if (idempotencyKey) {
     const same = await Payment.findOne({ user, idempotencyKey });
     if (same) {
-      if (String(same.booking) !== String(booking)) throw new HttpError(409, 'That Idempotency-Key was used for another payment');
+      if (String(same.booking) !== String(booking))
+        throw new HttpError(409, 'That Idempotency-Key was used for another payment');
       return ensureOrder(same);
     }
   }
@@ -58,7 +59,8 @@ async function openPayment({ kind, booking, user, stage, option, amount, expires
       if (usable) return ensureOrder(open);
       // A different amount (the balance changed) or a window that's over: close the old one first.
       // If money already arrived on it (authorized), don't replace it: let it finish.
-      if (open.status === 'authorized') throw new HttpError(409, 'A payment for this booking is being processed', 'PAYMENT_IN_PROGRESS');
+      if (open.status === 'authorized')
+        throw new HttpError(409, 'A payment for this booking is being processed', 'PAYMENT_IN_PROGRESS');
       await states.move(open._id, 'expired', { source: 'api', note: 'replaced by a new payment' });
       continue;
     }
@@ -93,7 +95,12 @@ async function ensureOrder(payment) {
   const order = await razorpay.createOrder({
     amountPaise: payment.amount,
     receipt: String(payment._id),
-    notes: { paymentId: String(payment._id), kind: payment.kind, bookingId: String(payment.booking), stage: payment.stage },
+    notes: {
+      paymentId: String(payment._id),
+      kind: payment.kind,
+      bookingId: String(payment.booking),
+      stage: payment.stage,
+    },
   });
   const saved = await states.move(payment._id, 'pending', {
     source: 'api',
@@ -158,7 +165,11 @@ async function recordAttempt(payment, gp, source) {
   };
   let attempt = await PaymentAttempt.findOne({ razorpayPaymentId: gp.id });
   if (!attempt) {
-    const n = await Payment.findOneAndUpdate({ _id: payment._id }, { $inc: { attemptCount: 1, version: 1 } }, { new: true });
+    const n = await Payment.findOneAndUpdate(
+      { _id: payment._id },
+      { $inc: { attemptCount: 1, version: 1 } },
+      { new: true }
+    );
     try {
       attempt = await PaymentAttempt.create({
         ...base,
@@ -235,9 +246,14 @@ const addLedger = async (entry) => {
 
 async function recordCapture(payment, gp, source) {
   const amount = Number(gp.amount);
-  if (gp.currency && gp.currency !== 'INR') logger.error('payment captured in another currency', { payment: String(payment._id), gp: gp.id });
+  if (gp.currency && gp.currency !== 'INR')
+    logger.error('payment captured in another currency', { payment: String(payment._id), gp: gp.id });
   if (amount !== payment.amount) {
-    logger.error('captured amount differs from the order', { payment: String(payment._id), expected: payment.amount, got: amount });
+    logger.error('captured amount differs from the order', {
+      payment: String(payment._id),
+      expected: payment.amount,
+      got: amount,
+    });
   }
   const moved = await states.move(payment._id, 'captured', {
     source,
@@ -246,7 +262,15 @@ async function recordCapture(payment, gp, source) {
     set: { razorpayPaymentId: gp.id, amountCaptured: amount, needsApply: true },
   });
   const current = moved || (await Payment.findById(payment._id));
-  const ledger = { type: 'capture', ref: gp.id, amount, payment: payment._id, kind: payment.kind, booking: payment.booking, user: payment.user };
+  const ledger = {
+    type: 'capture',
+    ref: gp.id,
+    amount,
+    payment: payment._id,
+    kind: payment.kind,
+    booking: payment.booking,
+    user: payment.user,
+  };
 
   if (current.razorpayPaymentId && current.razorpayPaymentId !== gp.id) {
     // A second successful payment on the same order: record it and send it all back.
@@ -315,7 +339,10 @@ async function verifyCheckout(user, { orderId, paymentId, signature }) {
   try {
     gp = await razorpay.fetchPayment(paymentId);
   } catch (err) {
-    logger.warn('verify: gateway unreachable, leaving it to the webhook', { payment: String(payment._id), err: err.message });
+    logger.warn('verify: gateway unreachable, leaving it to the webhook', {
+      payment: String(payment._id),
+      err: err.message,
+    });
     return { payment: await Payment.findById(payment._id), verifying: true };
   }
   if (!gp || gp.order_id !== orderId) throw new HttpError(400, 'Payment verification failed', 'ORDER_MISMATCH');
@@ -357,7 +384,8 @@ async function syncWithGateway(payment) {
   }
   // Oldest first, so a later success lands after an earlier failure.
   for (const gp of [...(items || [])].reverse()) {
-    if (['authorized', 'captured', 'failed'].includes(gp.status)) await recordGatewayPayment(gp, { source: 'reconcile' });
+    if (['authorized', 'captured', 'failed'].includes(gp.status))
+      await recordGatewayPayment(gp, { source: 'reconcile' });
   }
   return true;
 }

@@ -25,7 +25,11 @@ const REFUND_DUE = {
 // What markRefunded may change: legacy bookings only.
 const HAND_REFUND = {
   trip: { status: 'cancelled', ...LEGACY, 'payment.provider': 'razorpay', 'payment.status': 'paid' },
-  stay: { status: 'cancelled', 'refund.status': 'failed', $or: [LEGACY, { 'paymentPlan.amountPaidPaise': { $lte: 0 } }] },
+  stay: {
+    status: 'cancelled',
+    'refund.status': 'failed',
+    $or: [LEGACY, { 'paymentPlan.amountPaidPaise': { $lte: 0 } }],
+  },
 };
 const KINDS = {
   trip: {

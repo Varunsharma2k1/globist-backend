@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { makeFor } = require('./usernames');
 const bcrypt = require('bcryptjs');
 const env = require('../../config/env');
 
@@ -21,7 +22,8 @@ const userSchema = new mongoose.Schema(
     // Defaults to false so pre-existing (seeded) users aren't prompted.
     needsAccountType: { type: Boolean, default: false },
     interests: [{ type: String }],
-    // Public @handle: unique, lowercase letters / numbers / . / _ (set in Edit profile).
+    // Public @handle: unique, lowercase letters / numbers / . / _ (given at sign-up from
+    // the name, changeable in Edit profile; rules in usernames.js).
     username: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
     // Author of the communities' starter posts (communities.starter.js), not a
     // person: no email or password, so nobody can sign in as it.
@@ -67,6 +69,14 @@ userSchema.pre('save', async function () {
   if (!this.password || !this.isModified('password')) return;
   const salt = await bcrypt.genSalt(env.auth.bcryptRounds);
   this.password = await bcrypt.hash(this.password, salt);
+});
+
+// Every new account gets a free @username from its name ("riya.kapoor",
+// "riya.kapoor_", "riya.kapoor42"…); they can change it in Edit profile.
+// Starter authors (and anyone created with a username) keep theirs.
+userSchema.pre('validate', async function () {
+  if (!this.isNew || this.username || this.starterAuthor) return;
+  this.username = await makeFor(this.constructor, this.name);
 });
 
 // Compare password

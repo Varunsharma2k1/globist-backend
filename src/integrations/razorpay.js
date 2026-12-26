@@ -105,7 +105,9 @@ async function refund(paymentId, amountPaise, { notes, receipt } = {}) {
 
 async function paymentRefunds(paymentId) {
   if (!live()) return [];
-  const out = await call('payments.fetchMultipleRefund', (c) => c.payments.fetchMultipleRefund(paymentId, { count: 100 }));
+  const out = await call('payments.fetchMultipleRefund', (c) =>
+    c.payments.fetchMultipleRefund(paymentId, { count: 100 })
+  );
   return out?.items || [];
 }
 

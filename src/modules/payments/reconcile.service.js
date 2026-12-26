@@ -87,18 +87,35 @@ async function ledgerNet(p) {
  */
 async function audit({ since = new Date(Date.now() - 2 * 3600000), limit = 500 } = {}) {
   const mismatches = [];
-  const list = await Payment.find({ updatedAt: { $gte: since }, amountCaptured: { $gt: 0 } }).limit(limit).lean();
+  const list = await Payment.find({ updatedAt: { $gte: since }, amountCaptured: { $gt: 0 } })
+    .limit(limit)
+    .lean();
   for (const p of list) {
     const expected = p.amountCaptured - p.amountRefunded;
     const net = await ledgerNet(p);
     if (net !== expected) mismatches.push({ type: 'ledger', payment: String(p._id), expected, ledger: net });
     if (p.amountRefunded + p.amountRefundPending > p.amountCaptured) {
-      mismatches.push({ type: 'over_refund', payment: String(p._id), captured: p.amountCaptured, refunded: p.amountRefunded, pending: p.amountRefundPending });
+      mismatches.push({
+        type: 'over_refund',
+        payment: String(p._id),
+        captured: p.amountCaptured,
+        refunded: p.amountRefunded,
+        pending: p.amountRefundPending,
+      });
     }
-    const pendingRefunds = await Refund.find({ payment: p._id, reason: { $ne: 'duplicate' }, status: { $in: ['pending', 'processing'] } }).lean();
+    const pendingRefunds = await Refund.find({
+      payment: p._id,
+      reason: { $ne: 'duplicate' },
+      status: { $in: ['pending', 'processing'] },
+    }).lean();
     const pendingSum = pendingRefunds.reduce((s, r) => s + r.amount, 0);
     if (pendingSum !== p.amountRefundPending) {
-      mismatches.push({ type: 'refund_pending', payment: String(p._id), recorded: p.amountRefundPending, refunds: pendingSum });
+      mismatches.push({
+        type: 'refund_pending',
+        payment: String(p._id),
+        recorded: p.amountRefundPending,
+        refunds: pendingSum,
+      });
     }
     if (p.needsApply && Date.now() - new Date(p.updatedAt) > 10 * 60000) {
       mismatches.push({ type: 'not_applied', payment: String(p._id), since: p.updatedAt });
@@ -106,13 +123,22 @@ async function audit({ since = new Date(Date.now() - 2 * 3600000), limit = 500 }
   }
 
   const Booking = require('../booking/booking.model');
-  const bookings = await Booking.find({ updatedAt: { $gte: since }, paymentPlan: { $exists: true } }).limit(limit).lean();
+  const bookings = await Booking.find({ updatedAt: { $gte: since }, paymentPlan: { $exists: true } })
+    .limit(limit)
+    .lean();
   for (const b of bookings) {
     const plan = b.paymentPlan;
     const applied = (plan.applied || []).reduce((s, a) => s + a.amount, 0);
-    if (applied !== plan.amountPaidPaise) mismatches.push({ type: 'booking_paid', booking: String(b._id), applied, paid: plan.amountPaidPaise });
+    if (applied !== plan.amountPaidPaise)
+      mismatches.push({ type: 'booking_paid', booking: String(b._id), applied, paid: plan.amountPaidPaise });
     if (plan.amountPaidPaise + plan.outstandingPaise !== plan.payablePaise) {
-      mismatches.push({ type: 'booking_balance', booking: String(b._id), paid: plan.amountPaidPaise, outstanding: plan.outstandingPaise, payable: plan.payablePaise });
+      mismatches.push({
+        type: 'booking_balance',
+        booking: String(b._id),
+        paid: plan.amountPaidPaise,
+        outstanding: plan.outstandingPaise,
+        payable: plan.payablePaise,
+      });
     }
   }
 
@@ -121,9 +147,18 @@ async function audit({ since = new Date(Date.now() - 2 * 3600000), limit = 500 }
     deadWebhooks: await WebhookEvent.countDocuments({ status: 'dead' }),
   };
   const indexes = await missingIndexes();
-  if (mismatches.length) logger.error('payment reconciliation found mismatches', { count: mismatches.length, first: mismatches.slice(0, 5) });
+  if (mismatches.length)
+    logger.error('payment reconciliation found mismatches', {
+      count: mismatches.length,
+      first: mismatches.slice(0, 5),
+    });
   if (indexes.length) logger.error('payment safety indexes are missing', { indexes });
-  return { checked: { payments: list.length, bookings: bookings.length }, mismatches, needsPerson, missingIndexes: indexes };
+  return {
+    checked: { payments: list.length, bookings: bookings.length },
+    mismatches,
+    needsPerson,
+    missingIndexes: indexes,
+  };
 }
 
 module.exports = { runJobs, audit, missingIndexes };

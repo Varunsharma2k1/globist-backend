@@ -50,7 +50,8 @@ function seatPricePaise(trip, occupancy) {
   return policy.toPaise(sharing ? sharing.pricePerPerson : trip.pricePerPerson);
 }
 
-const agencyConfig = (trip) => (trip.paymentPolicy?.toObject ? trip.paymentPolicy.toObject() : trip.paymentPolicy) || {};
+const agencyConfig = (trip) =>
+  (trip.paymentPolicy?.toObject ? trip.paymentPolicy.toObject() : trip.paymentPolicy) || {};
 
 /** The payment terms for booking `adults` seats on `departure`. */
 function quoteFor(trip, { departure, occupancy, adults, discountRupees = 0, now = new Date() }) {
@@ -123,7 +124,8 @@ async function checkout(user, bookingId, { amountPaise, idempotencyKey } = {}) {
   if (!b) throw new HttpError(404, 'Booking not found');
   if (!b.paymentPlan) throw new HttpError(409, 'This booking isn’t paid online', 'NOT_ONLINE');
   if (b.status === 'pending') return { booking: b, checkout: await checkoutInitial(b, user) };
-  if (b.status !== 'confirmed') throw new HttpError(409, 'This booking isn’t waiting for a payment', 'NOT_AWAITING_PAYMENT');
+  if (b.status !== 'confirmed')
+    throw new HttpError(409, 'This booking isn’t waiting for a payment', 'NOT_AWAITING_PAYMENT');
   const outstanding = b.paymentPlan.outstandingPaise;
   if (outstanding <= 0) throw new HttpError(409, 'Nothing is left to pay on this booking', 'NOTHING_DUE');
   const amount = amountPaise === undefined || amountPaise === null ? outstanding : Number(amountPaise);
@@ -208,7 +210,11 @@ async function applyPayment(payment) {
         text: after === 0 ? 'Your trip is fully paid.' : `${inr(applied)} received. ${inr(after)} left to pay.`,
       });
     }
-    if (!canTake) logger.warn('payment arrived for a booking that can’t take it: refunding', { payment: String(payment._id), status: b.status });
+    if (!canTake)
+      logger.warn('payment arrived for a booking that can’t take it: refunding', {
+        payment: String(payment._id),
+        status: b.status,
+      });
     return applied;
   }
   throw new Error(`Booking ${payment.booking} kept changing while applying payment ${payment._id}`);
@@ -227,10 +233,14 @@ async function revive(b, payment) {
   if (!trip) return null;
   const points = b.referralPointsUsed || 0;
   if (points > 0) {
-    const took = await User.updateOne({ _id: b.user, referralPoints: { $gte: points } }, { $inc: { referralPoints: -points } });
+    const took = await User.updateOne(
+      { _id: b.user, referralPoints: { $gte: points } },
+      { $inc: { referralPoints: -points } }
+    );
     if (!took.modifiedCount) return null;
   }
-  const giveBackPoints = () => (points > 0 ? User.updateOne({ _id: b.user }, { $inc: { referralPoints: points } }) : null);
+  const giveBackPoints = () =>
+    points > 0 ? User.updateOne({ _id: b.user }, { $inc: { referralPoints: points } }) : null;
   let held;
   try {
     held = await seats.reserve(trip, b.checkIn, b.adults);
@@ -301,7 +311,12 @@ async function onConfirmed(booking) {
   const name = trip?.name || trip?.title || 'your trip';
   notifications.record({ user: booking.user, type: 'booking', text: name });
   if (trip?.agency?.owner) {
-    notifications.record({ user: trip.agency.owner, actor: booking.user, type: 'new_booking', text: trip.name || 'a trip' });
+    notifications.record({
+      user: trip.agency.owner,
+      actor: booking.user,
+      type: 'new_booking',
+      text: trip.name || 'a trip',
+    });
   }
   await enqueue(QUEUES.EVENTS, 'BookingConfirmed', { bookingId: String(booking._id) }).catch(() => {});
   track(booking.user, 'booking_confirmed', { amount: booking.totalAmount });
@@ -312,7 +327,8 @@ async function onConfirmed(booking) {
 /** What cancelling now refunds, from the booking's own policy snapshot. */
 function cancelQuote(b, { by = 'traveller', now = new Date() } = {}) {
   const plan = b.paymentPlan;
-  if (!plan) return { online: false, refundPaise: 0, feePaise: 0, refundPercent: 100, paidPaise: 0, refundDays: REFUND_DAYS };
+  if (!plan)
+    return { online: false, refundPaise: 0, feePaise: 0, refundPercent: 100, paidPaise: 0, refundDays: REFUND_DAYS };
   const paid = plan.amountPaidPaise - plan.amountRefundedPaise;
   const r = policy.cancellationRefund({
     payablePaise: plan.payablePaise,
@@ -330,7 +346,8 @@ async function undoBooking(b, { wasConfirmed }) {
   const { undoRewards } = require('./booking.service');
   await seats.release(b);
   await undoRewards(b, { wasConfirmed });
-  if (b.referralPointsUsed > 0) await User.updateOne({ _id: b.user }, { $inc: { referralPoints: b.referralPointsUsed } });
+  if (b.referralPointsUsed > 0)
+    await User.updateOne({ _id: b.user }, { $inc: { referralPoints: b.referralPointsUsed } });
 }
 
 /** A pending (unpaid) booking ends: seats back on sale, its payments closed. */
@@ -338,7 +355,13 @@ async function abandon(b, { by, reason }) {
   const saved = await Booking.findOneAndUpdate(
     { _id: b._id, status: 'pending' },
     {
-      $set: { status: 'cancelled', cancelledBy: by, cancelledAt: new Date(), cancelReason: reason, 'payment.status': 'failed' },
+      $set: {
+        status: 'cancelled',
+        cancelledBy: by,
+        cancelledAt: new Date(),
+        cancelReason: reason,
+        'payment.status': 'failed',
+      },
       $unset: { holdExpiresAt: 1 },
     },
     { new: true }
@@ -356,7 +379,11 @@ const refundBooking = (b, amount, reason, keyPrefix) =>
 const CANCEL_NOTICE = {
   traveller: (trip) => ({ user: trip.agency?.owner, type: 'traveller_cancelled', text: trip.name || 'a trip' }),
   agency: (trip, b) => ({ user: b.user, type: 'booking_cancelled', text: trip.name || 'your trip' }),
-  system: (trip, b) => ({ user: b.user, type: 'booking_cancelled', text: `${trip.name || 'your trip'} (balance not paid)` }),
+  system: (trip, b) => ({
+    user: b.user,
+    type: 'booking_cancelled',
+    text: `${trip.name || 'your trip'} (balance not paid)`,
+  }),
 };
 
 /**
@@ -403,7 +430,11 @@ async function cancel(bookingId, { filter = {}, by, actorId, reason, expectRefun
     }
     // The paid amount we based the refund on must still be the paid amount.
     const guard = b.paymentPlan ? { 'paymentPlan.amountPaidPaise': b.paymentPlan.amountPaidPaise } : {};
-    const saved = await Booking.findOneAndUpdate({ _id: b._id, status: 'confirmed', ...guard }, { $set: set }, { new: true });
+    const saved = await Booking.findOneAndUpdate(
+      { _id: b._id, status: 'confirmed', ...guard },
+      { $set: set },
+      { new: true }
+    );
     if (!saved) continue;
     await undoBooking(saved, { wasConfirmed: true });
     // A balance payment still open closes now (money that arrives anyway is refunded in full).
@@ -413,7 +444,11 @@ async function cancel(bookingId, { filter = {}, by, actorId, reason, expectRefun
     const notice = trip && CANCEL_NOTICE[by]?.(trip, saved);
     if (notice?.user) notifications.record({ ...notice, actor: actorId });
     if (by === 'system' && trip?.agency?.owner) {
-      notifications.record({ user: trip.agency.owner, type: 'traveller_cancelled', text: `${trip.name || 'a trip'} (balance not paid)` });
+      notifications.record({
+        user: trip.agency.owner,
+        type: 'traveller_cancelled',
+        text: `${trip.name || 'a trip'} (balance not paid)`,
+      });
     }
     return Booking.findById(saved._id);
   }
@@ -424,7 +459,11 @@ async function cancel(bookingId, { filter = {}, by, actorId, reason, expectRefun
 async function onRefundUpdate(refund) {
   if (!['cancellation', 'admin'].includes(refund.reason)) return; // money the booking never used
   const { Refund } = models();
-  const all = await Refund.find({ kind: 'trip', booking: refund.booking, reason: { $in: ['cancellation', 'admin'] } }).lean();
+  const all = await Refund.find({
+    kind: 'trip',
+    booking: refund.booking,
+    reason: { $in: ['cancellation', 'admin'] },
+  }).lean();
   const processed = all.filter((r) => r.status === 'processed').reduce((s, r) => s + r.amount, 0);
   await Booking.updateOne(
     { _id: refund.booking },
@@ -437,7 +476,10 @@ async function onRefundUpdate(refund) {
   const open = cancelRefunds.filter((r) => r.status === 'pending' || r.status === 'processing');
   let status = 'pending';
   if (processed >= b.refund.amountPaise) status = 'refunded';
-  else if (open.length) status = cancelRefunds.some((r) => r.status === 'processing' || r.status === 'processed') ? 'processing' : 'pending';
+  else if (open.length)
+    status = cancelRefunds.some((r) => r.status === 'processing' || r.status === 'processed')
+      ? 'processing'
+      : 'pending';
   else if (cancelRefunds.some((r) => r.status === 'failed')) status = 'failed';
   const done = await Booking.findOneAndUpdate(
     { _id: refund.booking, 'refund.status': { $nin: ['refunded', status] } },
@@ -449,7 +491,11 @@ async function onRefundUpdate(refund) {
     }
   );
   if (done && status === 'refunded') {
-    notifications.record({ user: b.user, type: 'booking', text: `Your refund of ${inr(b.refund.amountPaise)} is done.` });
+    notifications.record({
+      user: b.user,
+      type: 'booking',
+      text: `Your refund of ${inr(b.refund.amountPaise)} is done.`,
+    });
   }
 }
 
@@ -472,7 +518,9 @@ const confirmedOwing = (extra = {}) => ({ status: 'confirmed', 'paymentPlan.outs
 /** Balance reminders, a few days before the due date (each sent once). */
 async function remindBalances(now = new Date(), { limit = 200 } = {}) {
   const horizon = new Date(now.getTime() + 8 * 86400000);
-  const owing = await Booking.find(confirmedOwing({ 'paymentPlan.balanceDueAt': { $gt: now, $lte: horizon } })).limit(limit);
+  const owing = await Booking.find(confirmedOwing({ 'paymentPlan.balanceDueAt': { $gt: now, $lte: horizon } })).limit(
+    limit
+  );
   let sent = 0;
   for (const b of owing) {
     const days = b.paymentPlan.policy?.config?.reminderDaysBefore || platformDefaults().reminderDaysBefore;
@@ -515,7 +563,11 @@ async function handleOverdue(now = new Date(), { limit = 100 } = {}) {
           { $set: { 'paymentPlan.overdueNotifiedAt': now } }
         );
         if (marked.modifiedCount) {
-          notifications.record({ user: b.user, type: 'booking', text: `Your trip balance of ${inr(b.paymentPlan.outstandingPaise)} is overdue.` });
+          notifications.record({
+            user: b.user,
+            type: 'booking',
+            text: `Your trip balance of ${inr(b.paymentPlan.outstandingPaise)} is overdue.`,
+          });
           handled += 1;
         }
       }

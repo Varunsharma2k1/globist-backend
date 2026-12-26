@@ -71,7 +71,8 @@ function paymentPolicy(value) {
   const mode = oneOf(value.mode, 'Payment mode', MODES);
   if (!mode) throw bad('Pick how guests pay');
   if (mode !== 'deposit') return { mode };
-  const depositPercent = int(value.depositPercent, 'Deposit', { min: DEPOSIT.min, max: DEPOSIT.max }) ?? DEPOSIT.default;
+  const depositPercent =
+    int(value.depositPercent, 'Deposit', { min: DEPOSIT.min, max: DEPOSIT.max }) ?? DEPOSIT.default;
   return { mode, depositPercent };
 }
 

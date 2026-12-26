@@ -6,7 +6,7 @@
  *   POST /verify         { orderId, paymentId, signature } after Razorpay Checkout succeeds
  *   GET  /               my payments, newest first (?limit=&before=)
  *   GET  /:id            one of my payments, with its attempts and refunds
- *   POST /mock/confirm   dev only (no Razorpay keys): { paymentId } or { bookingId, kind }
+ *   POST /mock/confirm   no Razorpay keys, not on production: { paymentId } or { bookingId, kind }
  */
 const express = require('express');
 const mongoose = require('mongoose');
@@ -84,18 +84,24 @@ router.get(
       if (!mongoose.isValidObjectId(req.query.before)) throw new HttpError(400, 'Bad cursor');
       filter._id = { $lt: new mongoose.Types.ObjectId(req.query.before) };
     }
-    const rows = await Payment.find(filter).sort({ _id: -1 }).limit(limit + 1).lean();
+    const rows = await Payment.find(filter)
+      .sort({ _id: -1 })
+      .limit(limit + 1)
+      .lean();
     const items = rows.slice(0, limit).map(payments.publicView);
     res.json({ items, nextCursor: rows.length > limit ? String(items[items.length - 1]._id) : null });
   })
 );
 
-// POST /api/payments/mock/confirm — dev only, no Razorpay keys: "the traveller paid".
+// POST /api/payments/mock/confirm — no Razorpay keys: "the traveller paid".
+// Your computer and the staging server only; never the real production server.
 router.post(
   '/mock/confirm',
   auth,
   asyncHandler(async (req, res) => {
-    if (razorpay.live() || env.isProd) throw new HttpError(404, 'Not found');
+    // Staging runs with NODE_ENV=production, so it's let through by name.
+    const realProduction = env.isProd && !env.isStaging;
+    if (razorpay.live() || realProduction) throw new HttpError(404, 'Not found');
     const { paymentId, bookingId, kind = 'trip' } = req.body || {};
     let payment;
     if (paymentId && mongoose.isValidObjectId(paymentId)) {

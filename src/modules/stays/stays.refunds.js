@@ -140,7 +140,11 @@ async function settle({ limit = 50 } = {}) {
   const { StayBooking } = require('./stay.models');
   const notifications = require('../notifications/notifications.service');
   // Online refunds are sent by payments/refunds.service; this settles the older in-app ones.
-  const waiting = await StayBooking.find({ 'refund.status': 'initiated', 'payment.provider': { $ne: 'razorpay' }, paymentPlan: { $exists: false } })
+  const waiting = await StayBooking.find({
+    'refund.status': 'initiated',
+    'payment.provider': { $ne: 'razorpay' },
+    paymentPlan: { $exists: false },
+  })
     .select('user stay refund payment')
     .populate('stay', 'name')
     .limit(limit)

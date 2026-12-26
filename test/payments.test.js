@@ -33,7 +33,13 @@ const Trip = require('../src/modules/trips/trip.model');
 const Region = require('../src/modules/trips/region.model');
 const User = require('../src/modules/users/user.model');
 const Booking = require('../src/modules/booking/booking.model');
-const { Payment, PaymentAttempt, Refund, WebhookEvent, LedgerEntry } = require('../src/modules/payments/payment.models');
+const {
+  Payment,
+  PaymentAttempt,
+  Refund,
+  WebhookEvent,
+  LedgerEntry,
+} = require('../src/modules/payments/payment.models');
 const payments = require('../src/modules/payments/payments.service');
 const refunds = require('../src/modules/payments/refunds.service');
 const reconcile = require('../src/modules/payments/reconcile.service');
@@ -61,7 +67,8 @@ function fakeGateway() {
   let seq = 0;
   const newId = (prefix) => `${prefix}_T${String(++seq).padStart(8, '0')}`;
   const copy = (x) => (x ? JSON.parse(JSON.stringify(x)) : x);
-  const err = (statusCode, description) => Object.assign(new Error(description), { statusCode, error: { description } });
+  const err = (statusCode, description) =>
+    Object.assign(new Error(description), { statusCode, error: { description } });
   const g = {
     outage: false,
     refundStatus: 'processed',
@@ -105,7 +112,12 @@ function fakeGateway() {
       },
       fetchPayments: async (orderId) => {
         up();
-        return { items: [...pays.values()].filter((p) => p.order_id === orderId).reverse().map(copy) };
+        return {
+          items: [...pays.values()]
+            .filter((p) => p.order_id === orderId)
+            .reverse()
+            .map(copy),
+        };
       },
     },
     payments: {
@@ -128,11 +140,23 @@ function fakeGateway() {
         if (g.refundError) throw g.refundError;
         const p = pays.get(paymentId);
         if (!p || p.status !== 'captured') throw err(400, 'payment not captured');
-        const already = g.refundsOf(paymentId).filter((r) => r.status !== 'failed').reduce((s, r) => s + r.amount, 0);
+        const already = g
+          .refundsOf(paymentId)
+          .filter((r) => r.status !== 'failed')
+          .reduce((s, r) => s + r.amount, 0);
         const amt = amount ?? p.amount - already;
         // Razorpay's own rule: never more than the payment. A double refund ends here.
-        if (already + amt > p.amount) throw err(400, 'The total refund amount is greater than the refund payment amount');
-        const r = { id: newId('rfnd'), entity: 'refund', payment_id: paymentId, amount: amt, notes, receipt, status: g.refundStatus };
+        if (already + amt > p.amount)
+          throw err(400, 'The total refund amount is greater than the refund payment amount');
+        const r = {
+          id: newId('rfnd'),
+          entity: 'refund',
+          payment_id: paymentId,
+          amount: amt,
+          notes,
+          receipt,
+          status: g.refundStatus,
+        };
         refundStore.set(r.id, r);
         if (g.failAfterCreate) throw err(504, 'gateway timeout');
         return copy(r);
@@ -187,8 +211,13 @@ const call = async (method, path, body, token, headers = {}) => {
 };
 let n = 0;
 const newUser = async (role) => {
-  const u = (await call('POST', '/auth/signup', { name: `Pay ${n}`, email: `pay${Date.now()}${n++}@t.dev`, password: 'payments-test-1' }))
-    .data;
+  const u = (
+    await call('POST', '/auth/signup', {
+      name: `Pay ${n}`,
+      email: `pay${Date.now()}${n++}@t.dev`,
+      password: 'payments-test-1',
+    })
+  ).data;
   if (role) await call('PATCH', '/auth/account-type', { role }, u.token);
   return u;
 };
@@ -213,7 +242,13 @@ async function makeTrip({ price = 10000, seats = 20, inDays = 60, paymentPolicy 
 const seatsLeft = async (trip) => (await Trip.findById(trip._id).lean()).departures[0].seatsLeft;
 
 const book = (u, trip, extra = {}, headers = {}) =>
-  call('POST', '/bookings', { tripId: String(trip._id), checkIn: day(trip.inDays ?? 60), adults: 2, ...extra }, u.token, headers);
+  call(
+    'POST',
+    '/bookings',
+    { tripId: String(trip._id), checkIn: day(trip.inDays ?? 60), adults: 2, ...extra },
+    u.token,
+    headers
+  );
 /** Books on the trip's own departure. */
 const bookOn = (u, trip, inDays, extra, headers) => book(u, Object.assign(trip, { inDays }), extra, headers);
 
@@ -236,7 +271,11 @@ let eventSeq = 0;
 async function webhook(event, entity, { eventId = `evt_${++eventSeq}`, signature, rawBody } = {}) {
   const body =
     rawBody ??
-    JSON.stringify({ entity: 'event', event, payload: event.startsWith('refund.') ? { refund: { entity } } : { payment: { entity } } });
+    JSON.stringify({
+      entity: 'event',
+      event,
+      payload: event.startsWith('refund.') ? { refund: { entity } } : { payment: { entity } },
+    });
   const res = await fetch(`${base}/payments/webhook`, {
     method: 'POST',
     headers: {
@@ -306,8 +345,14 @@ test('2+3. part payment now, the balance later in pieces, never more than what i
   await payInApp(u, part.data.checkout);
   after = await fresh(b._id);
   assert.equal(after.paymentPlan.outstandingPaise, 1300000);
-  assert.equal((await call('POST', `/bookings/${b._id}/checkout`, { amountPaise: 1300100 }, u.token)).data.code, 'BAD_AMOUNT');
-  assert.equal((await call('POST', `/bookings/${b._id}/checkout`, { amountPaise: 100 }, u.token)).data.code, 'BAD_AMOUNT');
+  assert.equal(
+    (await call('POST', `/bookings/${b._id}/checkout`, { amountPaise: 1300100 }, u.token)).data.code,
+    'BAD_AMOUNT'
+  );
+  assert.equal(
+    (await call('POST', `/bookings/${b._id}/checkout`, { amountPaise: 100 }, u.token)).data.code,
+    'BAD_AMOUNT'
+  );
 
   // Never overpaid: the traveller opens "pay the rest", then switches to ₹500 and pays
   // that, and the abandoned order is ALSO paid. The extra comes back automatically.
@@ -355,7 +400,13 @@ test('4. stays: pay at property charges nothing online; a deposit is paid now, t
     await call(
       'POST',
       '/agency/stays',
-      { ...STAY, name: 'Pay Later Hostel', photos: [photo(atProperty)], status: 'live', paymentPolicy: { mode: 'pay_at_property' } },
+      {
+        ...STAY,
+        name: 'Pay Later Hostel',
+        photos: [photo(atProperty)],
+        status: 'live',
+        paymentPolicy: { mode: 'pay_at_property' },
+      },
       atProperty.token
     )
   ).data;
@@ -375,7 +426,13 @@ test('4. stays: pay at property charges nothing online; a deposit is paid now, t
     await call(
       'POST',
       '/agency/stays',
-      { ...STAY, name: 'Deposit Hostel', photos: [photo(depositHost)], status: 'live', paymentPolicy: { mode: 'deposit', depositPercent: 25 } },
+      {
+        ...STAY,
+        name: 'Deposit Hostel',
+        photos: [photo(depositHost)],
+        status: 'live',
+        paymentPolicy: { mode: 'deposit', depositPercent: 25 },
+      },
       depositHost.token
     )
   ).data;
@@ -460,7 +517,8 @@ test('6. duplicate requests: same Idempotency-Key = same booking; one unpaid hol
   assert.equal(c1.data.checkout.orderId, c2.data.checkout.orderId);
   const gp = fake.pay(c1.data.checkout.orderId);
   const sig = hmac(KEY_SECRET, `${gp.order_id}|${gp.id}`);
-  const verify = () => call('POST', '/payments/verify', { orderId: gp.order_id, paymentId: gp.id, signature: sig }, u.token);
+  const verify = () =>
+    call('POST', '/payments/verify', { orderId: gp.order_id, paymentId: gp.id, signature: sig }, u.token);
   await Promise.all([verify(), verify(), verify()]);
   const after = await fresh(b._id);
   assert.equal(after.paymentPlan.amountPaidPaise, 2000000);
@@ -497,7 +555,12 @@ test('8. forged webhooks and forged checkout callbacks change nothing', async ()
   assert.equal((await webhook('', null, { rawBody: tampered, signature: hmac(WEBHOOK_SECRET, body) })).status, 400);
   assert.equal(await WebhookEvent.countDocuments(), before, 'nothing stored');
 
-  const forged = await call('POST', '/payments/verify', { orderId: gp.order_id, paymentId: gp.id, signature: 'nope' }, u.token);
+  const forged = await call(
+    'POST',
+    '/payments/verify',
+    { orderId: gp.order_id, paymentId: gp.id, signature: 'nope' },
+    u.token
+  );
   assert.deepEqual([forged.status, forged.data.code], [400, 'BAD_SIGNATURE']);
   // A real signature for a payment of another order is refused too.
   const other = fake.pay((await book(await newUser(), trip)).data.checkout.orderId);
@@ -549,10 +612,16 @@ test('10. a crash while applying a payment: the webhook is kept and retried, and
     tripPayments.applyPayment = realApply;
   }
   assert.equal(res.status, 200, 'stored, so Razorpay does not need to resend');
-  const event = await WebhookEvent.findOne({ entityId: { $exists: true } }).sort({ _id: -1 }).lean();
+  const event = await WebhookEvent.findOne({ entityId: { $exists: true } })
+    .sort({ _id: -1 })
+    .lean();
   assert.equal(event.status, 'failed');
   const payment = await Payment.findById(b.checkout.paymentId).lean();
-  assert.deepEqual([payment.status, payment.needsApply], ['captured', true], 'the money is recorded even though the booking was not updated');
+  assert.deepEqual(
+    [payment.status, payment.needsApply],
+    ['captured', true],
+    'the money is recorded even though the booking was not updated'
+  );
   assert.equal((await fresh(b._id)).status, 'pending');
 
   // The worker's next run finishes it (either job alone would).
@@ -657,7 +726,11 @@ test('12. refund failures: retried with backoff, never sent twice after a lost a
   const retried = await admin.retryRefund(String(failed._id));
   assert.equal(retried.refund.status, 'processed');
   const again = await admin.retryRefund(String(failed._id)).catch((e) => e);
-  assert.equal(again.refund?._id ? String(again.refund._id) : null, String(retried.refund._id), 'retrying twice = one retry');
+  assert.equal(
+    again.refund?._id ? String(again.refund._id) : null,
+    String(retried.refund._id),
+    'retrying twice = one retry'
+  );
   assert.equal((await fresh(three.b._id)).refund.status, 'refunded');
   assert.equal(fake.refundsOf(three.gp.id).length, 1);
 
@@ -691,7 +764,10 @@ test('13. partial refunds: the cancellation fee is kept; admin refunds are cappe
   await call('PATCH', `/bookings/${b._id}/cancel`, { expectRefundPaise: q.refundPaise }, u.token);
   const p = await Payment.findOne({ razorpayPaymentId: gp.id }).lean();
   assert.deepEqual([p.status, p.amountRefunded], ['partially_refunded', 1000000]);
-  assert.equal(fake.refundsOf(gp.id).reduce((s, r) => s + r.amount, 0), 1000000);
+  assert.equal(
+    fake.refundsOf(gp.id).reduce((s, r) => s + r.amount, 0),
+    1000000
+  );
 
   // Admin goodwill refund on another booking: same key twice = one refund; more than is left = refused.
   const other = await paidBooking(60);
@@ -701,14 +777,22 @@ test('13. partial refunds: the cancellation fee is kept; admin refunds are cappe
   const repeat = await admin.refundPayment(String(pay._id), { amountPaise: 150000, key: 'goodwill-1' });
   assert.equal(String(first.refund._id), String(repeat.refund._id));
   assert.equal(first.payment.status, 'partially_refunded');
-  const tooMuch = await admin.refundPayment(String(pay._id), { amountPaise: 2000000, key: 'goodwill-2' }).catch((e) => e);
+  const tooMuch = await admin
+    .refundPayment(String(pay._id), { amountPaise: 2000000, key: 'goodwill-2' })
+    .catch((e) => e);
   assert.equal(tooMuch.code, 'OVER_REFUND');
-  assert.equal(fake.refundsOf(other.gp.id).reduce((s, r) => s + r.amount, 0), 150000);
+  assert.equal(
+    fake.refundsOf(other.gp.id).reduce((s, r) => s + r.amount, 0),
+    150000
+  );
   // Cancelling it afterwards refunds what's left of the money, not the full price again.
   await call('PATCH', `/bookings/${other.b._id}/cancel`, {}, other.u.token);
   const done = await fresh(other.b._id);
   assert.equal(done.refund.amountPaise, 2000000 - 150000);
-  assert.equal(fake.refundsOf(other.gp.id).reduce((s, r) => s + r.amount, 0), 2000000);
+  assert.equal(
+    fake.refundsOf(other.gp.id).reduce((s, r) => s + r.amount, 0),
+    2000000
+  );
 });
 
 // ── 14–15. Hold expiry and late payments ────────────────────────────
@@ -821,7 +905,10 @@ test('20. cancelling: a stale quote is refused, the agency refunds everything, a
   const dueAt = late.b.paymentPlan.balanceDueAt;
   await tripPayments.handleOverdue(new Date(dueAt.getTime() + 25 * 3600000));
   const overdue = await fresh(late.b._id);
-  assert.deepEqual([overdue.status, overdue.cancelledBy, overdue.cancelReason], ['cancelled', 'system', 'balance_overdue']);
+  assert.deepEqual(
+    [overdue.status, overdue.cancelledBy, overdue.cancelReason],
+    ['cancelled', 'system', 'balance_overdue']
+  );
   const expected = tripPayments.cancelQuote(late.b).refundPaise;
   assert.equal(overdue.refund.amountPaise, expected, 'the booking’s own tiers decided the refund');
 });
@@ -830,20 +917,27 @@ test('20. cancelling: a stale quote is refused, the agency refunds everything, a
 
 test('17. 2,000 travellers race for 100 seats: exactly 100 holds, never oversold; paid ones confirm, the rest expire', async () => {
   const trip = await makeTrip({ seats: 100 });
-  const people = await User.insertMany(Array.from({ length: 2000 }, (_, i) => ({ name: `Load ${i}`, password: `not-a-real-login-${i}` })));
+  const people = await User.insertMany(
+    Array.from({ length: 2000 }, (_, i) => ({ name: `Load ${i}`, password: `not-a-real-login-${i}` }))
+  );
   const body = { tripId: String(trip._id), checkIn: day(60), adults: 1 };
   const results = await Promise.allSettled(people.map((p) => createBooking(p, body)));
   const won = results.filter((r) => r.status === 'fulfilled').map((r) => r.value.booking);
   const lost = results.filter((r) => r.status === 'rejected');
   assert.equal(won.length, 100);
   assert.equal(lost.length, 1900);
-  assert.ok(lost.every((r) => r.reason.status === 409), 'everyone else is told it is sold out');
+  assert.ok(
+    lost.every((r) => r.reason.status === 409),
+    'everyone else is told it is sold out'
+  );
   assert.equal(await seatsLeft(trip), 0);
   assert.equal((await Trip.findById(trip._id).lean()).departures[0].status, 'sold_out');
   assert.equal(await Booking.countDocuments({ trip: trip._id, status: 'pending' }), 100);
 
   // 60 pay (their webhooks all at once), 40 walk away.
-  await Promise.all(won.slice(0, 60).map((b) => payments.recordGatewayPayment(fake.pay(b.checkout.orderId), { source: 'webhook' })));
+  await Promise.all(
+    won.slice(0, 60).map((b) => payments.recordGatewayPayment(fake.pay(b.checkout.orderId), { source: 'webhook' }))
+  );
   await tripPayments.expireHolds(new Date(Date.now() + 11 * MIN), { limit: 500 });
   assert.equal(await Booking.countDocuments({ trip: trip._id, status: 'confirmed' }), 60);
   assert.equal(await seatsLeft(trip), 40, 'only the unpaid seats came back');
@@ -859,13 +953,18 @@ test('after everything: the ledger, payments, bookings and the gateway all agree
   // No captured payment at Razorpay that we lost track of.
   for (const gp of fake.pays.values()) {
     if (gp.status !== 'captured') continue;
-    const known = (await Payment.exists({ razorpayPaymentId: gp.id })) || (await PaymentAttempt.exists({ razorpayPaymentId: gp.id }));
+    const known =
+      (await Payment.exists({ razorpayPaymentId: gp.id })) ||
+      (await PaymentAttempt.exists({ razorpayPaymentId: gp.id }));
     assert.ok(known, `captured payment ${gp.id} is recorded`);
   }
   // Every captured rupee is either kept by a booking or refunded (or on its way back).
   const all = await Payment.find({ amountCaptured: { $gt: 0 } }).lean();
   for (const p of all) {
-    const atGateway = fake.refundsOf(p.razorpayPaymentId).filter((r) => r.status !== 'failed').reduce((s, r) => s + r.amount, 0);
+    const atGateway = fake
+      .refundsOf(p.razorpayPaymentId)
+      .filter((r) => r.status !== 'failed')
+      .reduce((s, r) => s + r.amount, 0);
     assert.ok(atGateway <= p.amountCaptured, 'never refunded more than was paid');
     assert.equal(p.amountRefunded + p.amountRefundPending, atGateway, `payment ${p._id}: our refunds match Razorpay's`);
   }

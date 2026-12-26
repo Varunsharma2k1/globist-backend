@@ -5,6 +5,13 @@ const assert = require('node:assert');
 process.env.SEED_ON_EMPTY = 'false';
 process.env.MONGO_URI = '';
 process.env.REDIS_URL = '';
+// Payments off, whatever your local .env says: these tests expect bookings to
+// confirm without paying (payments.test.js covers paying).
+process.env.TRIPS_PAY_ONLINE = 'false';
+process.env.STAYS_PAY_ONLINE = 'false';
+process.env.RAZORPAY_KEY_ID = '';
+process.env.RAZORPAY_KEY_SECRET = '';
+process.env.RAZORPAY_WEBHOOK_SECRET = '';
 process.env.RATE_LIMIT_AUTH_MAX = '1000';
 process.env.RATE_LIMIT_MAX = '100000'; // this file sends far more than 300 requests a minute
 

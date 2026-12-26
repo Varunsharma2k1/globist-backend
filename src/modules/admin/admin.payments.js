@@ -29,7 +29,14 @@ async function failedRefunds({ skip, limit }) {
     Refund.countDocuments(query),
   ]);
   return {
-    rows: rows.map((r) => ({ ...refunds.publicView(r), kind: r.kind, booking: r.booking, user: r.user, lastError: r.lastError, attempts: r.attempts })),
+    rows: rows.map((r) => ({
+      ...refunds.publicView(r),
+      kind: r.kind,
+      booking: r.booking,
+      user: r.user,
+      lastError: r.lastError,
+      attempts: r.attempts,
+    })),
     total,
   };
 }

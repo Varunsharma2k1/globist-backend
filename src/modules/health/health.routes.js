@@ -31,6 +31,7 @@ router.get('/deps', async (req, res) => {
   const enabled = (k) => (env.features[k] ? 'enabled' : 'disabled (dev fallback)');
   res.json({
     env: env.NODE_ENV,
+    appEnv: env.APP_ENV, // production / staging / development
     stores: { mongo: mongoS, postgres: pgS, redis: redisS, storage: storageS },
     // Background jobs: is the worker alive, and is a transcode backlog building up?
     workers: { heartbeat: workerS, transcodeQueue: transcodeQ ?? 'inline (no Redis)' },

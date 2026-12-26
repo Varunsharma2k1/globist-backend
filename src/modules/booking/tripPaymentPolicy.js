@@ -82,7 +82,8 @@ const slabFor = (slabs, basePaise) =>
 
 /** Platform defaults merged with an agency's trip settings (unknown fields ignored). */
 // Rules are read top-down (most days first), so keep them in that order whatever order they were saved in.
-const byDaysDesc = (rules) => (Array.isArray(rules) && rules.length ? [...rules].sort((x, y) => y.minDays - x.minDays) : null);
+const byDaysDesc = (rules) =>
+  Array.isArray(rules) && rules.length ? [...rules].sort((x, y) => y.minDays - x.minDays) : null;
 
 function resolveConfig(agencyConfig = {}, defaults = DEFAULTS) {
   const a = agencyConfig || {};
@@ -128,7 +129,8 @@ function quote({
   now = new Date(),
   defaults = DEFAULTS,
 }) {
-  if (!Number.isInteger(seatPricePaise) || seatPricePaise <= 0) throw new Error('seatPricePaise must be positive paise');
+  if (!Number.isInteger(seatPricePaise) || seatPricePaise <= 0)
+    throw new Error('seatPricePaise must be positive paise');
   if (!Number.isInteger(seats) || seats < 1) throw new Error('seats must be a whole number ≥ 1');
   const cfg = resolveConfig(agencyConfig, defaults);
   const days = daysToDeparture(departureDate, now);
@@ -205,7 +207,8 @@ function amountDueNow(q, option) {
  */
 function cancellationRefund({ payablePaise, netPaidPaise, departureDate, tiers, by = 'traveller', now = new Date() }) {
   const paid = Math.max(0, netPaidPaise);
-  if (by === 'agency') return { refundPercent: 100, feePaise: 0, refundPaise: paid, daysToDeparture: daysToDeparture(departureDate, now) };
+  if (by === 'agency')
+    return { refundPercent: 100, feePaise: 0, refundPaise: paid, daysToDeparture: daysToDeparture(departureDate, now) };
   const days = daysToDeparture(departureDate, now);
   const tier = ruleFor(tiers, Math.max(days, 0));
   const refundPercent = tier ? tier.refundPercent : 0;

@@ -13,14 +13,14 @@ const express = require('express');
 const mongoose = require('mongoose');
 const rateLimit = require('../../shared/middleware/rateLimit');
 const { esc, sendLinkPage } = require('../../shared/linkPage');
-const { publicBase } = require('../../shared/publicLinks');
+const { publicBase, appLink } = require('../../shared/publicLinks');
 const Reel = require('./reel.model');
 const { PLAYABLE } = require('./reels.service');
 
 /** webUrl is null when the server has no address other phones can reach (local dev). */
 const linksFor = (reelId, req) => {
   const base = publicBase(req);
-  return { appUrl: `triptape://reels/${reelId}`, webUrl: base ? `${base}/t/${reelId}` : null };
+  return { appUrl: appLink(`reels/${reelId}`), webUrl: base ? `${base}/t/${reelId}` : null };
 };
 
 const router = express.Router();

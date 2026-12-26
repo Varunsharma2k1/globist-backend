@@ -5,6 +5,13 @@ const assert = require('node:assert');
 process.env.SEED_ON_EMPTY = 'false';
 process.env.MONGO_URI = '';
 process.env.REDIS_URL = '';
+// Payments off, whatever your local .env says: these tests expect bookings to
+// confirm without paying (payments.test.js covers paying).
+process.env.TRIPS_PAY_ONLINE = 'false';
+process.env.STAYS_PAY_ONLINE = 'false';
+process.env.RAZORPAY_KEY_ID = '';
+process.env.RAZORPAY_KEY_SECRET = '';
+process.env.RAZORPAY_WEBHOOK_SECRET = '';
 process.env.RATE_LIMIT_AUTH_MAX = '1000';
 
 const app = require('../src/app');
@@ -553,7 +560,10 @@ test('online payment (gateway-ready): held until paid, mock checkout, confirm, r
     const refund = await Refund.findOne({ booking: held.data._id });
     assert.equal(refund.status, 'processed');
     // A repeated refund.processed webhook does nothing.
-    await refundsService.onGatewayRefund({ id: refund.razorpayRefundId, notes: { refundId: String(refund._id) } }, 'refund.processed');
+    await refundsService.onGatewayRefund(
+      { id: refund.razorpayRefundId, notes: { refundId: String(refund._id) } },
+      'refund.processed'
+    );
     const p2 = await Payment.findById(payment._id).lean();
     assert.deepEqual([p2.amountRefunded, p2.status], [held.data.totalAmount * 100, 'refunded']);
 

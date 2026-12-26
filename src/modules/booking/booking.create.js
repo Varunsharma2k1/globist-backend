@@ -87,7 +87,12 @@ async function previewPayment(user, body = {}) {
   });
   let q;
   try {
-    q = tripPayments.quoteFor(trip, { departure: start, occupancy: price.occupancy, adults: numAdults, discountRupees: price.pointsDiscount });
+    q = tripPayments.quoteFor(trip, {
+      departure: start,
+      occupancy: price.occupancy,
+      adults: numAdults,
+      discountRupees: price.pointsDiscount,
+    });
   } catch (err) {
     throw new HttpError(400, err.message);
   }
@@ -148,13 +153,22 @@ async function createBooking(user, body = {}, { clientKey } = {}) {
   if (online) {
     let q;
     try {
-      q = tripPayments.quoteFor(trip, { departure: start, occupancy: price.occupancy, adults: numAdults, discountRupees: pointsDiscount });
+      q = tripPayments.quoteFor(trip, {
+        departure: start,
+        occupancy: price.occupancy,
+        adults: numAdults,
+        discountRupees: pointsDiscount,
+      });
     } catch (err) {
       throw new HttpError(400, err.message);
     }
     const option = body.paymentOption === 'minimum' ? 'minimum' : 'full';
     if (policy.amountDueNow(q, option) === null) {
-      throw new HttpError(400, 'Paying part now isn’t available for this departure. Pay in full.', 'PAYMENT_OPTION_UNAVAILABLE');
+      throw new HttpError(
+        400,
+        'Paying part now isn’t available for this departure. Pay in full.',
+        'PAYMENT_OPTION_UNAVAILABLE'
+      );
     }
     plan = tripPayments.planFor(trip, q, option);
   }
@@ -165,7 +179,8 @@ async function createBooking(user, body = {}, { clientKey } = {}) {
       { _id: user._id, referralPoints: { $gte: pointsDiscount } },
       { $inc: { referralPoints: -pointsDiscount } }
     );
-    if (!took.modifiedCount) throw new HttpError(409, 'Your points balance changed. Check it and try again.', 'POINTS_CHANGED');
+    if (!took.modifiedCount)
+      throw new HttpError(409, 'Your points balance changed. Check it and try again.', 'POINTS_CHANGED');
   }
   const givePointsBack = () =>
     pointsDiscount > 0 ? User.updateOne({ _id: user._id }, { $inc: { referralPoints: pointsDiscount } }) : null;
@@ -222,7 +237,11 @@ async function createBooking(user, body = {}, { clientKey } = {}) {
       return { booking: await present(first._id, user), replay: true };
     }
     if (dupOf(err, 'one_pending_hold')) {
-      throw new HttpError(409, 'You already have a hold on this departure. Finish or cancel that payment first.', 'HOLD_EXISTS');
+      throw new HttpError(
+        409,
+        'You already have a hold on this departure. Finish or cancel that payment first.',
+        'HOLD_EXISTS'
+      );
     }
     throw err;
   }

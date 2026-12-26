@@ -12,7 +12,14 @@ const rupees = (r) => r * 100;
 // so a single rule can be seen on its own.
 const PURE = { ...policy.DEFAULTS, minAdvancePerSeat: 0, balanceDueDays: 0 };
 const q = (over = {}) =>
-  policy.quote({ seatPricePaise: rupees(10000), departureDate: departing(60), seats: 1, now: NOW, defaults: PURE, ...over });
+  policy.quote({
+    seatPricePaise: rupees(10000),
+    departureDate: departing(60),
+    seats: 1,
+    now: NOW,
+    defaults: PURE,
+    ...over,
+  });
 
 test('price slabs: each boundary picks the right upfront percentage', () => {
   const cases = [
@@ -91,11 +98,19 @@ test('₹2,000 per seat floor and the agency supplier advance', () => {
 
 test('agency overrides: minimum %, stricter departure rules, partial off, full payment required', () => {
   assert.deepEqual(
-    [q({ agencyConfig: { minUpfrontPercent: 35 } }).upfrontPercent, q({ agencyConfig: { minUpfrontPercent: 35 } }).rule],
+    [
+      q({ agencyConfig: { minUpfrontPercent: 35 } }).upfrontPercent,
+      q({ agencyConfig: { minUpfrontPercent: 35 } }).rule,
+    ],
     [35, 'agency_minimum']
   );
   // An agency asking for 60% from 45 days out: stricter than the platform, so it applies.
-  const strict = { departureRules: [{ minDays: 45, percent: 30 }, { minDays: 0, percent: 60 }] };
+  const strict = {
+    departureRules: [
+      { minDays: 45, percent: 30 },
+      { minDays: 0, percent: 60 },
+    ],
+  };
   assert.equal(q({ departureDate: departing(40), agencyConfig: strict }).upfrontPercent, 60);
   // An agency can't loosen the platform: 10% at 10 days out still needs the platform's 80%.
   const loose = { departureRules: [{ minDays: 0, percent: 10 }] };
@@ -148,10 +163,7 @@ test('cancellation refund: fee from the tier on the trip price, taken from what 
   const tiers = policy.DEFAULTS.cancellationTiers;
   const base = { payablePaise: rupees(20000), departureDate: departing(20), tiers, now: NOW };
   // 20 days out: 50% refundable, so the fee is ₹10,000. Paid ₹20,000 -> ₹10,000 back.
-  assert.deepEqual(
-    [policy.cancellationRefund({ ...base, netPaidPaise: rupees(20000) }).refundPaise],
-    [rupees(10000)]
-  );
+  assert.deepEqual([policy.cancellationRefund({ ...base, netPaidPaise: rupees(20000) }).refundPaise], [rupees(10000)]);
   // Only a ₹4,000 deposit paid: the fee eats all of it.
   assert.equal(policy.cancellationRefund({ ...base, netPaidPaise: rupees(4000) }).refundPaise, 0);
   // 40 days out: everything back. 3 days out: nothing back.
@@ -159,10 +171,14 @@ test('cancellation refund: fee from the tier on the trip price, taken from what 
     policy.cancellationRefund({ ...base, departureDate: departing(40), netPaidPaise: rupees(4000) }).refundPaise,
     rupees(4000)
   );
-  assert.equal(policy.cancellationRefund({ ...base, departureDate: departing(3), netPaidPaise: rupees(20000) }).refundPaise, 0);
+  assert.equal(
+    policy.cancellationRefund({ ...base, departureDate: departing(3), netPaidPaise: rupees(20000) }).refundPaise,
+    0
+  );
   // The agency cancelling always refunds everything paid.
   assert.equal(
-    policy.cancellationRefund({ ...base, departureDate: departing(3), netPaidPaise: rupees(20000), by: 'agency' }).refundPaise,
+    policy.cancellationRefund({ ...base, departureDate: departing(3), netPaidPaise: rupees(20000), by: 'agency' })
+      .refundPaise,
     rupees(20000)
   );
 });

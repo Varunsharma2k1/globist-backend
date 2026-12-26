@@ -3,6 +3,7 @@
  *
  *   shareTargets(me, { q })  → who to show in the sheet's grid
  *   shareReel(me, reelId, …) → send the tape to the people/chats picked
+ *   shareItem(me, { kind, id }, …) → same for a trip or a stay
  *
  * A share is just a chat message of kind 'reel' (see message.model.js), so
  * it reuses everything chat already does: the inbox row, unread counts,
@@ -20,6 +21,13 @@ const Follow = require('../users/follow.model');
 const User = require('../users/user.model');
 const Reel = require('../reels/reel.model');
 const chat = require('./chat.service');
+const { loadTripCards, loadStayCards } = require('./sharedCards');
+
+// What can be shared besides tapes: the message field and its card loader.
+const ITEMS = {
+  trip: { field: 'tripId', load: loadTripCards, missing: 'Trip not found' },
+  stay: { field: 'stayId', load: loadStayCards, missing: 'Stay not found' },
+};
 
 const MAX_RECIPIENTS = 15; // per share, same as Instagram
 const MAX_TARGETS = 60; // people shown in the sheet at once
@@ -153,30 +161,17 @@ async function canShareWith(meId, userId) {
 }
 
 /**
- * Sends one tape to several people/chats at once.
- *
- * @param meId     the sender
- * @param reelId   the tape being shared
- * @param body     { userIds?: [], conversationIds?: [], text?: string, clientId?: string }
- *                 text     = optional note sent with the tape
- *                 clientId = makes a retry safe: resending the same share
- *                            doesn't post the tape twice in any chat
- * @returns { sent: [{ conversationId, message }], failed: [{ userId|conversationId, reason }], shares }
- *
- * One bad recipient doesn't stop the rest: it lands in `failed` with a reason.
+ * Posts one shared item (`what` = { reelId } | { tripId } | { stayId }) into
+ * every picked chat, and into a 1:1 chat with every picked person.
+ * One bad recipient doesn't stop the rest: it lands in `failed`.
+ * @returns {{ sent: Array, failed: Array }}
  */
-async function shareReel(meId, reelId, { userIds, conversationIds, text, clientId } = {}) {
+async function sendToAll(meId, what, { userIds, conversationIds, text, clientId } = {}) {
   const users = cleanIds(userIds);
   const convs = cleanIds(conversationIds);
   const total = users.length + convs.length;
   if (total === 0) throw new HttpError(400, 'Pick at least one person to send to');
   if (total > MAX_RECIPIENTS) throw new HttpError(400, `You can send to at most ${MAX_RECIPIENTS} at once`);
-
-  // Check the tape once up front, so a deleted tape fails fast with one clear error.
-  const playable = isId(reelId)
-    ? await Reel.exists({ _id: reelId, status: { $in: ['ready', null] }, mediaUrl: { $nin: [null, ''] } })
-    : null;
-  if (!playable) throw new HttpError(404, 'Tape not found');
 
   const sent = [];
   const failed = [];
@@ -199,15 +194,15 @@ async function shareReel(meId, reelId, { userIds, conversationIds, text, clientI
     }
   }
 
-  // Step 2: post the tape into each conversation (chat.sendMessage checks
-  // that `me` is a member, and handles inbox, socket and push).
+  // Step 2: post it into each conversation (chat.sendMessage checks that
+  // `me` is a member, and handles inbox, socket and push).
   const baseClientId = typeof clientId === 'string' && clientId ? clientId.slice(0, 32) : null;
   for (const conversationId of conversationIdsToSend) {
     if (doneConversations.has(conversationId)) continue;
     doneConversations.add(conversationId);
     try {
       const { message, duplicate } = await chat.sendMessage(conversationId, meId, {
-        reelId,
+        ...what,
         text,
         // One clientId per chat, derived from the share's, so a retry matches each message.
         clientId: baseClientId ? `${baseClientId}:${conversationId}` : undefined,
@@ -217,6 +212,46 @@ async function shareReel(meId, reelId, { userIds, conversationIds, text, clientI
       failed.push({ conversationId, reason: err.status ? err.message : 'Could not send' });
     }
   }
+  return { sent, failed };
+}
+
+/**
+ * Sends a trip or a stay to several people/chats at once ("send to" sheet).
+ * @param item  { kind: 'trip'|'stay', id }
+ * @param body  same as shareReel: { userIds?, conversationIds?, text?, clientId? }
+ * @returns { sent: [{ conversationId, message }], failed: [{ ..., reason }] }
+ */
+async function shareItem(meId, { kind, id } = {}, body = {}) {
+  const item = ITEMS[kind];
+  if (!item) throw new HttpError(400, 'You can share a trip or a stay');
+  // Checked once up front: a draft, paused or hidden listing fails with one clear error.
+  const card = isId(id) ? (await item.load([id])).get(String(id)) : null;
+  if (!card) throw new HttpError(404, item.missing);
+  const { sent, failed } = await sendToAll(meId, { [item.field]: id }, body);
+  return { sent: sent.map(({ conversationId, message }) => ({ conversationId, message })), failed };
+}
+
+/**
+ * Sends one tape to several people/chats at once.
+ *
+ * @param meId     the sender
+ * @param reelId   the tape being shared
+ * @param body     { userIds?: [], conversationIds?: [], text?: string, clientId?: string }
+ *                 text     = optional note sent with the tape
+ *                 clientId = makes a retry safe: resending the same share
+ *                            doesn't post the tape twice in any chat
+ * @returns { sent: [{ conversationId, message }], failed: [{ userId|conversationId, reason }], shares }
+ *
+ * One bad recipient doesn't stop the rest: it lands in `failed` with a reason.
+ */
+async function shareReel(meId, reelId, body = {}) {
+  // Check the tape once up front, so a deleted tape fails fast with one clear error.
+  const playable = isId(reelId)
+    ? await Reel.exists({ _id: reelId, status: { $in: ['ready', null] }, mediaUrl: { $nin: [null, ''] } })
+    : null;
+  if (!playable) throw new HttpError(404, 'Tape not found');
+
+  const { sent, failed } = await sendToAll(meId, { reelId }, body);
 
   // Step 3: count the share on the tape (feeds ranking later). Retries
   // (duplicates) don't count again. Shares are rare next to likes/views,
@@ -239,4 +274,4 @@ async function shareReel(meId, reelId, { userIds, conversationIds, text, clientI
   };
 }
 
-module.exports = { shareTargets, shareReel, MAX_RECIPIENTS };
+module.exports = { shareTargets, shareReel, shareItem, MAX_RECIPIENTS };

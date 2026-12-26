@@ -36,7 +36,12 @@ const online = () => env.payments.staysOnline;
 /** What a new booking starts as, from the property's payment plan. */
 function initialState(plan, now = Date.now()) {
   if (plan.dueNowPaise > 0) {
-    return { status: 'pending', holdExpiresAt: new Date(now + holdMs()), payment: { provider: 'razorpay' }, paymentPlan: plan };
+    return {
+      status: 'pending',
+      holdExpiresAt: new Date(now + holdMs()),
+      payment: { provider: 'razorpay' },
+      paymentPlan: plan,
+    };
   }
   return { status: 'confirmed', payment: { provider: 'none' }, paymentPlan: plan };
 }
@@ -58,7 +63,13 @@ async function checkout(booking, user) {
   });
   await StayBooking.updateOne(
     { _id: booking._id, 'payment.orderId': { $in: [null, ''] } },
-    { $set: { 'payment.orderId': payment.razorpayOrderId, 'payment.amount': plan.dueNowPaise / 100, 'payment.status': 'created' } }
+    {
+      $set: {
+        'payment.orderId': payment.razorpayOrderId,
+        'payment.amount': plan.dueNowPaise / 100,
+        'payment.status': 'created',
+      },
+    }
   );
   return payments().checkoutFor(payment, {
     user,
@@ -70,7 +81,12 @@ async function checkout(booking, user) {
 async function tellHost(b) {
   const full = await StayBooking.findById(b._id).populate('stay', 'name').populate('agency', 'owner').lean();
   if (full?.agency?.owner) {
-    notifications.record({ user: full.agency.owner, actor: full.user, type: 'new_booking', text: full.stay?.name || 'your stay' });
+    notifications.record({
+      user: full.agency.owner,
+      actor: full.user,
+      type: 'new_booking',
+      text: full.stay?.name || 'your stay',
+    });
   }
 }
 
@@ -112,7 +128,11 @@ async function applyPayment(payment) {
     );
     if (!saved) continue;
     if (applied > 0) await tellHost(saved);
-    else logger.warn('payment arrived for a stay booking that can’t take it: refunding', { payment: String(payment._id), status: b.status });
+    else
+      logger.warn('payment arrived for a stay booking that can’t take it: refunding', {
+        payment: String(payment._id),
+        status: b.status,
+      });
     return applied;
   }
   throw new Error(`Stay booking ${payment.booking} kept changing while applying payment ${payment._id}`);
@@ -132,7 +152,12 @@ async function revive(b, payment) {
   }
   const applied = Math.min(payment.amountCaptured, b.paymentPlan.dueNowPaise - b.paymentPlan.amountPaidPaise);
   const saved = await StayBooking.findOneAndUpdate(
-    { _id: b._id, status: 'cancelled', cancelReason: 'Payment not completed in time', 'paymentPlan.applied.payment': { $ne: payment._id } },
+    {
+      _id: b._id,
+      status: 'cancelled',
+      cancelReason: 'Payment not completed in time',
+      'paymentPlan.applied.payment': { $ne: payment._id },
+    },
     {
       $set: {
         status: 'confirmed',
@@ -203,14 +228,22 @@ const abandon = (userId, bookingId) =>
 async function refundOnline(b, amountRupees) {
   const paise = Math.round(amountRupees * 100);
   if (paise < 100 || !b.paymentPlan || b.paymentPlan.amountPaidPaise <= 0) return;
-  await refunds().refundAcross({ kind: 'stay', booking: b._id, amount: paise, reason: 'cancellation', keyPrefix: `cancel:${b._id}` });
+  await refunds().refundAcross({
+    kind: 'stay',
+    booking: b._id,
+    amount: paise,
+    reason: 'cancellation',
+    keyPrefix: `cancel:${b._id}`,
+  });
 }
 
 /** Keeps the booking's refund record (what the app shows) in step with its Refund records. */
 async function onRefundUpdate(refund) {
   if (!['cancellation', 'admin'].includes(refund.reason)) return;
   const { Refund } = require('../payments/payment.models');
-  const all = await Refund.find({ kind: 'stay', booking: refund.booking, reason: 'cancellation' }).sort({ createdAt: 1 }).lean();
+  const all = await Refund.find({ kind: 'stay', booking: refund.booking, reason: 'cancellation' })
+    .sort({ createdAt: 1 })
+    .lean();
   const processed = all.filter((r) => r.status === 'processed').reduce((s, r) => s + r.amount, 0);
   await StayBooking.updateOne({ _id: refund.booking }, { $max: { 'paymentPlan.amountRefundedPaise': processed } });
   const b = await StayBooking.findById(refund.booking).populate('stay', 'name').lean();
@@ -224,7 +257,13 @@ async function onRefundUpdate(refund) {
   const ref = [...all].reverse().find((r) => r.razorpayRefundId)?.razorpayRefundId;
   const done = await StayBooking.findOneAndUpdate(
     { _id: b._id, 'refund.status': { $nin: ['refunded', status] } },
-    { $set: { 'refund.status': status, ...(ref ? { 'refund.ref': ref } : {}), ...(status === 'refunded' ? { 'refund.refundedAt': new Date() } : {}) } }
+    {
+      $set: {
+        'refund.status': status,
+        ...(ref ? { 'refund.ref': ref } : {}),
+        ...(status === 'refunded' ? { 'refund.refundedAt': new Date() } : {}),
+      },
+    }
   );
   if (done && status === 'refunded') {
     notifications.record({

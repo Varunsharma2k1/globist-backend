@@ -121,4 +121,15 @@ async function refreshRefundState(paymentId, { source = 'refund', note } = {}) {
   throw new Error(`Payment ${paymentId}: refund state kept changing`);
 }
 
-module.exports = { STATES, NEXT, OPEN, MONEY_IN, REFUND_STATES, canMove, sourcesOf, move, refundStateOf, refreshRefundState };
+module.exports = {
+  STATES,
+  NEXT,
+  OPEN,
+  MONEY_IN,
+  REFUND_STATES,
+  canMove,
+  sourcesOf,
+  move,
+  refundStateOf,
+  refreshRefundState,
+};
