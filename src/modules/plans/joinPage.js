@@ -7,6 +7,7 @@
 const express = require('express');
 const rateLimit = require('../../shared/middleware/rateLimit');
 const { esc, sendLinkPage } = require('../../shared/linkPage');
+const { appLink } = require('../../shared/publicLinks');
 const invites = require('./plans.invites');
 
 const router = express.Router();
@@ -17,7 +18,7 @@ router.get('/:token', rateLimit({ name: 'plan-join-page', max: 30, windowSec: 60
     const owner = esc(String(info.ownerName).split(' ')[0]);
     sendLinkPage(res, {
       title: info.title,
-      deepLink: `triptape://plans/join/${req.params.token}`,
+      deepLink: appLink(`plans/join/${req.params.token}`),
       body: `<h1>${esc(info.title)}</h1><p>${owner} invited you to plan this trip together on TripTape${
         info.full ? ', but the group is full' : ''
       }. Open the link on your phone with TripTape installed.</p>`,

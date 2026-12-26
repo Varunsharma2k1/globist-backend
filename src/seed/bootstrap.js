@@ -16,13 +16,11 @@ async function bootstrapData() {
   // Swaps the old chat retry index for the fixed one (drops indexes no
   // longer in the schema, builds new ones). Not fatal: chat still works.
   await Message.syncIndexes().catch((err) => logger.warn('[chat] index sync failed', { err: err.message }));
-  if (!env.isProd) {
-    // Demo data and demo logins are dev-only.
-    // Demo data and demo logins only when explicitly asked (SEED_ON_EMPTY=true).
-    if (env.seedOnEmpty) {
-      if ((await User.countDocuments()) === 0) await seedDatabase();
-      await ensureDemoAccounts();
-    }
+  // Demo data and demo logins only when explicitly asked (SEED_ON_EMPTY=true),
+  // and never on the real production server (env.seedOnEmpty checks that).
+  if (env.seedOnEmpty) {
+    if ((await User.countDocuments()) === 0) await seedDatabase();
+    await ensureDemoAccounts();
   }
   // Curated Region Hub content, every environment (after the seed, so it can
   // backfill the seeded regions and tapes).

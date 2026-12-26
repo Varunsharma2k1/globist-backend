@@ -76,12 +76,14 @@ router.get('/config', (req, res) => {
   });
 });
 
-// POST /api/payments/mock/confirm { bookingId, kind?: 'stay' } — dev only, no Razorpay keys.
+// POST /api/payments/mock/confirm { bookingId, kind?: 'stay' } — no Razorpay keys:
+// "the traveller paid". Your computer and the staging server only; never the
+// real production server.
 router.post(
   '/mock/confirm',
   auth,
   asyncHandler(async (req, res) => {
-    if (env.features.razorpay || env.isProd) throw new HttpError(404, 'Not found');
+    if (env.features.razorpay || (env.isProd && !env.isStaging)) throw new HttpError(404, 'Not found');
     if (req.body?.kind === 'stay') {
       const { StayBooking } = require('../stays/stay.models');
       const sb = await StayBooking.findOne({ _id: String(req.body.bookingId || ''), user: req.user._id })

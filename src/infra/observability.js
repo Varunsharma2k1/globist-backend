@@ -8,7 +8,7 @@ let posthog = null;
 function initObservability() {
   if (env.features.sentry && !Sentry) {
     Sentry = require('@sentry/node');
-    Sentry.init({ dsn: env.sentry.dsn, environment: env.NODE_ENV, tracesSampleRate: env.sentry.tracesSampleRate });
+    Sentry.init({ dsn: env.sentry.dsn, environment: env.APP_ENV, tracesSampleRate: env.sentry.tracesSampleRate });
   }
   if (env.features.posthog && !posthog) {
     const { PostHog } = require('posthog-node');

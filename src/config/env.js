@@ -36,9 +36,28 @@ const list = (name, fallback = []) => {
 const NODE_ENV = str('NODE_ENV', 'development');
 const isProd = NODE_ENV === 'production';
 
+// Which copy of TripTape this server is. NODE_ENV says HOW the server runs
+// (the staging server runs as 'production', with the same strict checks);
+// APP_ENV says WHICH copy it is:
+//   production   the real app's server
+//   staging      the test copy, used by the "TripTape Test" app
+//   development  your own computer
+const APP_ENVS = ['production', 'staging', 'development'];
+const APP_ENV = str('APP_ENV', isProd ? 'production' : 'development');
+if (!APP_ENVS.includes(APP_ENV)) {
+  throw new Error(`[env] APP_ENV must be one of ${APP_ENVS.join(', ')}, got "${APP_ENV}"`);
+}
+const isStaging = APP_ENV === 'staging';
+
 const env = {
   NODE_ENV,
   isProd,
+  APP_ENV,
+  isStaging,
+  // Links that open the app ("triptape://plans/join/…"). The Test app answers
+  // to its own scheme, so links from the staging server open the Test app,
+  // never the real one. Must match the app's app.config.js.
+  appScheme: isStaging ? 'triptape-staging' : 'triptape',
   port: num('PORT', 5001),
   corsOrigins: list('CLIENT_ORIGIN', ['http://localhost:5173', 'http://localhost:3000']),
 
@@ -188,12 +207,13 @@ const env = {
   // Admin-only content routes (add/edit facts and questions) take this in the
   // X-Admin-Key header. Unset = those routes are closed.
   admin: { apiKey: str('ADMIN_API_KEY') },
-  // Demo data (fake agencies/trips + demo logins). Never in production.
-  // Off by default: no demo data unless someone sets SEED_ON_EMPTY=true locally.
-  seedOnEmpty: !isProd && bool('SEED_ON_EMPTY', false),
+  // Demo data (fake agencies/trips + demo logins). Never on the real
+  // production server; allowed on your computer and on staging.
+  // Off by default: no demo data unless someone sets SEED_ON_EMPTY=true.
+  seedOnEmpty: (!isProd || isStaging) && bool('SEED_ON_EMPTY', false),
   // Demo tools for showcasing the app (e.g. "Mark trip as completed").
-  // Always off in production, whatever the setting says.
-  demoTools: !isProd && bool('DEMO_TOOLS', true),
+  // Always off on the real production server, whatever the setting says.
+  demoTools: (!isProd || isStaging) && bool('DEMO_TOOLS', true),
 };
 
 env.auth.accessTtl = env.auth.accessTtlSec; // jsonwebtoken takes seconds
