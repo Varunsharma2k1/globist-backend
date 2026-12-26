@@ -1,10 +1,11 @@
-# CI: runs on every push and pull request. Render deploys `main` only after
-# these checks pass (render.yaml: autoDeployTrigger: checksPass).
+# CI: runs on every push and pull request. Render deploys `main` (production)
+# and `staging` (the test copy) only after these checks pass
+# (render.yaml: autoDeployTrigger: checksPass).
 name: CI
 
 on:
   push:
-    branches: [main, 'feat/**']
+    branches: [main, staging, 'feat/**']
   pull_request:
 
 permissions:

@@ -6,6 +6,7 @@
 const express = require('express');
 const rateLimit = require('../../shared/middleware/rateLimit');
 const { esc, sendLinkPage } = require('../../shared/linkPage');
+const { appLink } = require('../../shared/publicLinks');
 const passes = require('./passes.service');
 
 const router = express.Router();
@@ -15,7 +16,7 @@ router.get('/:token', rateLimit({ name: 'pass-join-page', max: 30, windowSec: 60
     const info = await passes.preview(req.params.token);
     sendLinkPage(res, {
       title: info.tripTitle,
-      deepLink: `triptape://passes/join/${req.params.token}`,
+      deepLink: appLink(`passes/join/${req.params.token}`),
       body: `<h1>${esc(info.tripTitle)}</h1><p>${esc(info.owner?.name || 'A friend')} added you to this trip on TripTape${
         info.seatsLeft ? '' : ', but everyone has already joined'
       }. Open the link on your phone with TripTape installed to get your pass.</p>`,

@@ -6,7 +6,7 @@
  */
 const crypto = require('crypto');
 const { HttpError } = require('../../shared/http');
-const { publicBase } = require('../../shared/publicLinks');
+const { publicBase, appLink } = require('../../shared/publicLinks');
 const chat = require('../chat/chat.service');
 const { Plan, PlanInvite, LIMITS } = require('./plan.models');
 const access = require('./plans.access');
@@ -18,7 +18,7 @@ const DAY = 86400000;
 
 const linksFor = (token, req) => {
   const base = publicBase(req);
-  return { appUrl: `triptape://plans/join/${token}`, webUrl: base ? `${base}/j/${token}` : null };
+  return { appUrl: appLink(`plans/join/${token}`), webUrl: base ? `${base}/j/${token}` : null };
 };
 
 async function createInvite(planId, userId, req) {

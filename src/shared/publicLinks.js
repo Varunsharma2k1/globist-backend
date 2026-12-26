@@ -17,4 +17,10 @@ function requestBase(req) {
 /** Base URL for web links ('' when none is reachable from other phones). */
 const publicBase = (req) => env.plans.publicBaseUrl || requestBase(req);
 
-module.exports = { publicBase };
+/**
+ * A link that opens the app: appLink('plans/join/abc') -> 'triptape://plans/join/abc'.
+ * On the staging server it's 'triptape-staging://…', which opens the Test app.
+ */
+const appLink = (path = '') => `${env.appScheme}://${path}`;
+
+module.exports = { publicBase, appLink };
