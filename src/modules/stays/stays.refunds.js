@@ -15,9 +15,10 @@
  *                failed    the payment provider refused; support follows up
  *              A host cancelling always refunds 100%.
  *
- * Payments: a booking paid online (Razorpay, see stays.payments.js) is
- * refunded through the gateway; one with nothing collected online settles at
- * once with a TT- reference. Same states either way, so the app doesn't care.
+ * Payments: money paid online (in full or a deposit, see stays.payments.js) is
+ * refunded through Razorpay (payments/refunds.service). A pay-at-property
+ * booking has nothing to refund. Older bookings made before payment plans
+ * settle at once with a TT- reference. Same states either way.
  */
 const crypto = require('node:crypto');
 const logger = require('../../infra/logger');
@@ -82,17 +83,36 @@ function schedule(key, checkIn, today) {
     .filter((s) => dayNumber(s.until) >= now);
 }
 
-/** How much comes back if cancelled `today`. Host cancellations always refund everything. */
+/**
+ * Rupees the traveller has actually paid (and not had back). Bookings with a
+ * payment plan know it exactly: nothing for pay-at-property, the deposit or
+ * the full amount when paid online. Older bookings (before payment plans)
+ * were settled in the app, so they count as fully paid.
+ */
+function paidOf(booking) {
+  const plan = booking.paymentPlan;
+  if (plan) return Math.max(0, (plan.amountPaidPaise || 0) - (plan.amountRefundedPaise || 0)) / 100;
+  if (booking.payment?.provider === 'razorpay' && booking.payment?.status !== 'paid') return 0;
+  return Math.max(0, Math.round(booking.totalAmount || 0));
+}
+
+/**
+ * How much comes back if cancelled `today`. The policy tier says what share
+ * of the stay's price stays refundable; the rest is the cancellation fee,
+ * taken from what was paid. Host cancellations refund everything paid.
+ */
 function quote(booking, { today, by = 'traveller' } = {}) {
   const total = Math.max(0, Math.round(booking.totalAmount || 0));
+  const paid = paidOf(booking);
   let percent = 100;
   if (by !== 'host') {
     const left = daysBefore(booking.checkIn, today);
     const tier = policyOf(booking.cancellationPolicy).tiers.find((t) => left >= t.days);
     percent = tier ? tier.percent : 0;
   }
-  const amount = Math.round((total * percent) / 100);
-  return { percent, amount, kept: total - amount, total, refundDays: REFUND_DAYS };
+  const fee = total - Math.round((total * percent) / 100);
+  const amount = Math.round(Math.max(0, paid - fee) * 100) / 100;
+  return { percent, amount, kept: Math.round((paid - amount) * 100) / 100, total, paid, refundDays: REFUND_DAYS };
 }
 
 /** The refund record written on a booking as it's cancelled. */
@@ -103,23 +123,12 @@ function refundRecord(q, now = new Date()) {
 }
 
 /**
- * Sends one refund to the payment provider.
- *   Paid online (Razorpay): refunds the paid payment for `refund.amount`. The
- *     gateway answers 'processed' at once or 'pending'; then the
- *     refund.processed / refund.failed webhook finishes it (stays.payments).
- *   Nothing collected online (provider 'none'): settles at once with a TT- reference.
- * @returns {Promise<{status: 'refunded'|'processing'|'failed', ref?: string}>}
+ * Settles an older booking's refund (made before online payment, nothing
+ * collected through the gateway): done at once with a TT- reference. Money
+ * paid online is refunded through payments/refunds.service instead.
+ * @returns {Promise<{status: 'refunded', ref: string}>}
  */
-async function sendRefund(booking) {
-  const p = booking.payment || {};
-  if (p.provider === 'razorpay' && p.status === 'paid' && p.paymentId) {
-    const razorpay = require('../../integrations/razorpay');
-    const out = await razorpay.refund(p.paymentId, Math.round(booking.refund.amount * 100), {
-      kind: 'stay',
-      bookingId: String(booking._id),
-    });
-    return { status: out.mock || out.status === 'processed' ? 'refunded' : 'processing', ref: out.id };
-  }
+async function sendRefund() {
   return { status: 'refunded', ref: `TT-RF-${crypto.randomBytes(4).toString('hex').toUpperCase()}` };
 }
 
@@ -130,7 +139,12 @@ async function sendRefund(booking) {
 async function settle({ limit = 50 } = {}) {
   const { StayBooking } = require('./stay.models');
   const notifications = require('../notifications/notifications.service');
-  const waiting = await StayBooking.find({ 'refund.status': 'initiated' })
+  // Online refunds are sent by payments/refunds.service; this settles the older in-app ones.
+  const waiting = await StayBooking.find({
+    'refund.status': 'initiated',
+    'payment.provider': { $ne: 'razorpay' },
+    paymentPlan: { $exists: false },
+  })
     .select('user stay refund payment')
     .populate('stay', 'name')
     .limit(limit)
@@ -138,7 +152,7 @@ async function settle({ limit = 50 } = {}) {
   let done = 0;
   for (const b of waiting) {
     try {
-      const out = await sendRefund(b);
+      const out = await sendRefund();
       const set = { 'refund.status': out.status, 'refund.ref': out.ref };
       if (out.status === 'refunded') set['refund.refundedAt'] = new Date();
       const res = await StayBooking.updateOne({ _id: b._id, 'refund.status': 'initiated' }, { $set: set });

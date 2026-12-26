@@ -237,6 +237,52 @@ function nextOpen(batches) {
   return batches.find((b) => b.start >= today && b.status !== 'sold_out' && b.seatsLeft !== 0)?.start || null;
 }
 
+/** [{ minDays, <percentKey> }] sorted by minDays, most days first; null when empty. */
+function dayRules(value, field, percentKey, { needsZero = false } = {}) {
+  if (value === undefined) return undefined;
+  if (value === null || (Array.isArray(value) && !value.length)) return null;
+  if (!Array.isArray(value) || value.length > 8) throw bad(`${field} must be a list of up to 8 rules`);
+  const rules = value.map((r) => ({
+    minDays: int(r?.minDays, `${field}: days before departure`, { min: 0, max: 365, required: true }),
+    [percentKey]: int(r?.[percentKey], `${field}: percent`, { min: 0, max: 100, required: true }),
+  }));
+  rules.sort((a, b) => b.minDays - a.minDays);
+  if (new Set(rules.map((r) => r.minDays)).size !== rules.length) throw bad(`${field}: each rule needs different days`);
+  if (needsZero && rules[rules.length - 1].minDays !== 0) throw bad(`${field}: the last rule must start at 0 days`);
+  return rules;
+}
+
+/**
+ * The trip's payment settings (see booking/tripPaymentPolicy.js). Anything
+ * left out uses the platform's defaults; null clears them all. Departure rules
+ * can only make the upfront amount stricter than the platform's.
+ */
+function paymentPolicy(value) {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) throw bad('Payment settings are not valid');
+  const overdue = value.overdue;
+  if (overdue !== undefined && overdue !== null && typeof overdue !== 'object')
+    throw bad('Overdue settings are not valid');
+  const out = clean({
+    partialEnabled: bool(value.partialEnabled, 'Allow part payment'),
+    fullPaymentRequired: bool(value.fullPaymentRequired, 'Full payment required'),
+    minUpfrontPercent: int(value.minUpfrontPercent, 'Minimum upfront percent', { min: 0, max: 100 }),
+    supplierAdvancePerSeat: int(value.supplierAdvancePerSeat, 'Advance per seat', { min: 0, max: 1000000 }),
+    departureRules: dayRules(value.departureRules, 'Departure rules', 'percent'),
+    balanceDueDays: int(value.balanceDueDays, 'Balance due (days before departure)', { min: 0, max: 90 }),
+    cancellationTiers: dayRules(value.cancellationTiers, 'Cancellation refunds', 'refundPercent', { needsZero: true }),
+    overdue: overdue
+      ? clean({
+          graceHours: int(overdue.graceHours, 'Grace period (hours)', { min: 0, max: 168 }),
+          action: oneOf(overdue.action, 'When the balance is overdue', ['cancel', 'notify']),
+        })
+      : undefined,
+  });
+  for (const key of ['departureRules', 'cancellationTiers']) if (out[key] === null) out[key] = [];
+  return out;
+}
+
 /** A trip the agency creates or edits. Status is checked separately (needs verification to go live). */
 function trip(body = {}, { creating = false, ownerId } = {}) {
   let region;
@@ -286,6 +332,7 @@ function trip(body = {}, { creating = false, ownerId } = {}) {
     ),
     notes: str(body.notes, 'Important notes', { max: 2000 }),
     cancellationPolicy: str(body.cancellationPolicy, 'Cancellation policy', { max: 2000 }),
+    paymentPolicy: paymentPolicy(body.paymentPolicy),
     places: list(body.places, 'Places', { maxItems: 20, maxLen: 60 }),
     photos: photos(body.photos, ownerId),
     ...coverStyles(body),
@@ -297,6 +344,7 @@ function trip(body = {}, { creating = false, ownerId } = {}) {
   // Blank optional numbers clear the saved value.
   if (body.originalPrice === null) out.originalPrice = null;
   if (body.nights === null) out.nights = null;
+  if (body.paymentPolicy === null) out.paymentPolicy = null;
 
   if (batches !== undefined) {
     out.departures = batches;
@@ -325,6 +373,7 @@ module.exports = {
   agencyProfile,
   trip,
   tripStatus,
+  paymentPolicy,
   IMAGE_TYPES,
   CATEGORIES,
   TRIP_TAGS,

@@ -15,7 +15,13 @@
  *   POST  /businesses/:id/delete { name }  for good; refused when it has bookings
  *   PATCH /listings/:kind/:id { status }   kind: trip | stay, status: live | paused
  *   GET   /trip-bookings /stay-bookings    ?filter=cancelled|refunds&page=
- *   POST  /bookings/:kind/:id/refunded { ref }  records a refund already sent by hand
+ *   POST  /bookings/:kind/:id/refunded { ref }  records a refund already sent by hand (bookings
+ *                                          made before online payments only)
+ *   GET   /payments/reconciliation?hours=  ledger <-> payments <-> bookings check (admin.payments.js)
+ *   GET   /payments/refunds/failed /payments/webhooks/dead   money that needs a person
+ *   POST  /payments/refunds/:id/retry      try a failed refund again (asks Razorpay first)
+ *   POST  /payments/webhooks/:id/retry     try a dead webhook again
+ *   POST  /payments/:id/refund { amountPaise, key, note }   refund part of a payment
  *   GET   /users /problems /enquiries /activity   (?page=&search=)
  *   PATCH /problems/:id { status }
  */
@@ -25,6 +31,7 @@ const { asyncHandler } = require('../../shared/http');
 const auth = require('./admin.auth');
 const businesses = require('./admin.businesses');
 const bookings = require('./admin.bookings');
+const adminPayments = require('./admin.payments');
 const reports = require('./admin.reports');
 
 const router = express.Router();
@@ -122,6 +129,51 @@ router.post(
     return booking;
   })
 );
+
+// Payments: see admin.payments.js. Every money action is written to the activity log.
+router.get(
+  '/payments/reconciliation',
+  send((req) => adminPayments.reconciliation(req.query.hours))
+);
+router.get('/payments/refunds/failed', list(adminPayments.failedRefunds));
+router.get('/payments/webhooks/dead', list(adminPayments.deadWebhooks));
+router.post(
+  '/payments/refunds/:id/retry',
+  send(async (req) => {
+    const result = await adminPayments.retryRefund(req.params.id);
+    await auth.log(req.admin, result.alreadyDone ? 'Found a failed refund already done' : 'Retried a refund', {
+      target: `Refund ${req.params.id}`,
+      targetId: result.refund._id,
+      details: `₹${(result.refund.amount / 100).toLocaleString('en-IN')}`,
+    });
+    return result;
+  })
+);
+router.post(
+  '/payments/webhooks/:id/retry',
+  send(async (req) => {
+    const event = await adminPayments.reviveWebhook(req.params.id);
+    await auth.log(req.admin, 'Retried a payment webhook', {
+      target: event.type,
+      targetId: event._id,
+      details: event.status,
+    });
+    return event;
+  })
+);
+router.post(
+  '/payments/:id/refund',
+  send(async (req) => {
+    const result = await adminPayments.refundPayment(req.params.id, req.body || {});
+    await auth.log(req.admin, 'Refunded a payment', {
+      target: `Payment ${req.params.id}`,
+      targetId: result.refund._id,
+      details: `₹${(result.refund.amount / 100).toLocaleString('en-IN')}`,
+    });
+    return result;
+  })
+);
+
 router.get('/problems', list(reports.problems));
 router.get('/enquiries', list(reports.enquiries));
 router.get('/activity', list(reports.activity));

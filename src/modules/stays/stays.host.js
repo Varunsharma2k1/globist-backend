@@ -119,7 +119,9 @@ async function cancel(user, bookingId) {
   if (!mongoose.isValidObjectId(bookingId)) throw new HttpError(404, 'Booking not found');
   const agency = await myBusiness(user);
   const today = stock.todayIST();
-  const found = await StayBooking.findOne({ _id: bookingId, agency: agency._id }).select('totalAmount checkIn').lean();
+  const found = await StayBooking.findOne({ _id: bookingId, agency: agency._id })
+    .select('totalAmount checkIn payment paymentPlan')
+    .lean();
   if (!found) throw new HttpError(404, 'Booking not found');
   const q = refunds.quote(found, { today, by: 'host' });
   const b = await StayBooking.findOneAndUpdate(
@@ -136,6 +138,7 @@ async function cancel(user, bookingId) {
   ).populate('stay', 'name');
   if (!b) throw new HttpError(409, 'Only upcoming bookings can be cancelled');
   await stock.release(b.stay._id, b.room, stock.nightsBetween(b.checkIn, b.checkOut), b.units);
+  await require('./stays.payments').refundOnline(b, q.amount);
   const money = q.amount ? ` Your full refund of ₹${q.amount.toLocaleString('en-IN')} is on its way.` : '';
   notifications.record({
     user: b.user,

@@ -23,6 +23,18 @@ const bool = (name, fallback = false) => {
   if (v === undefined || v === '') return fallback;
   return ['1', 'true', 'yes', 'on'].includes(v.toLowerCase());
 };
+/** A JSON object from the environment (e.g. policy overrides); {} when unset. Bad JSON stops the boot. */
+const json = (name) => {
+  const v = str(name);
+  if (!v) return {};
+  try {
+    const parsed = JSON.parse(v);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+    return parsed;
+  } catch (err) {
+    throw new Error(`[env] ${name} must be a JSON object: ${err.message}`);
+  }
+};
 const list = (name, fallback = []) => {
   const v = str(name);
   return v
@@ -117,12 +129,20 @@ const env = {
   transcodeHls: bool('TRANSCODE_HLS', false),
 
   // ── Third-party ──────────────────────────────────────────────
-  // Online payment. Stays: off = instant booking with nothing charged online
-  // (today); on = booking holds the beds until paid (Razorpay, or a mock
-  // order without keys). The app reads these from GET /api/payments/config.
+  // Online payment (docs/payment-system.md). The app reads these from GET /api/payments/config.
   payments: {
+    // Stays whose host hasn't picked a payment mode: off = pay at the property
+    // (nothing charged online), on = full payment online.
     staysOnline: bool('STAYS_PAY_ONLINE', false),
-    holdMinutes: num('PAYMENT_HOLD_MINUTES', 10),
+    // Trips: on = every booking is paid online (the server decides, never the
+    // app). Off = bookings are confirmed with nothing charged, except when the
+    // app asks to pay (`pay: true`), for testing the payment flow.
+    tripsOnline: bool('TRIPS_PAY_ONLINE', false),
+    holdMinutes: Math.min(Math.max(num('PAYMENT_HOLD_MINUTES', 10), 2), 60), // seats held while paying
+    balanceWindowMinutes: Math.min(Math.max(num('BALANCE_PAYMENT_WINDOW_MINUTES', 30), 5), 24 * 60),
+    // Platform-wide overrides of the trip payment defaults (tripPaymentPolicy.DEFAULTS), as JSON,
+    // e.g. {"minAdvancePerSeat":1500,"balanceDueDays":10}.
+    tripDefaults: json('TRIP_PAYMENT_DEFAULTS'),
   },
   razorpay: {
     keyId: str('RAZORPAY_KEY_ID'),
@@ -241,6 +261,14 @@ env.features = {
   sentry: Boolean(env.sentry.dsn),
   posthog: Boolean(env.posthog.apiKey),
 };
+
+// Live Razorpay keys (rzp_live_…) take real money. Only the real production
+// server may use them. On your computer and on staging, refuse to start, so a
+// test booking can never charge a real card by mistake.
+const realProduction = isProd && !isStaging;
+if (!realProduction && env.razorpay.keyId.startsWith('rzp_live_')) {
+  throw new Error(`[env] RAZORPAY_KEY_ID is a LIVE key, but this is ${APP_ENV}. Use test keys (rzp_test_…) here.`);
+}
 
 if (isProd) {
   const problems = [];

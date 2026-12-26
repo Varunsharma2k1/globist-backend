@@ -16,17 +16,18 @@ const { refreshTapeStats } = require('../modules/reels/reels.service');
 const { processNotifyJob } = require('../modules/notifications/notifications.service');
 const { processGroupJob } = require('../modules/notifications/grouped');
 const { flushCounters } = require('../modules/engagement/engagement.service');
-const payments = require('../modules/payments/payments.service');
+const paymentJobs = require('../modules/payments/reconcile.service');
 const bookings = require('../modules/booking/booking.service');
 const ratings = require('../modules/reviews/ratings.service');
 const stays = require('../modules/stays/stays.public');
 const stayRefunds = require('../modules/stays/stays.refunds');
-const stayPayments = require('../modules/stays/stays.payments');
 const hubNews = require('../modules/regionHub/hubNews/newsJob');
 const dailyAi = require('../modules/daily/ai/dailyJob');
 const heartbeat = require('./heartbeat');
 
 const MAINTENANCE_EVERY_MS = 60 * 1000;
+const PAYMENT_AUDIT_EVERY_MS = 60 * 60 * 1000;
+let lastAudit = 0;
 const HUB_NEWS_CHECK_MS = 60 * 60 * 1000; // each region refreshes only when stale
 const HUB_NEWS_FIRST_RUN_MS = 30 * 1000; // after boot, off the startup path
 
@@ -43,10 +44,15 @@ async function processCountersJob() {
   await refreshTapeStats().catch((e) => logger.warn('tape stats refresh failed', { err: e.message }));
 
   const flushed = await flushCounters();
-  const expired = await payments.expireStaleHolds();
+  // Payments: webhook retries, hold expiry, refunds, reconciliation, balances (see reconcile.service).
+  const pay = await paymentJobs.runJobs();
+  const expired = (Number(pay.tripHolds) || 0) + (Number(pay.stayHolds) || 0);
+  if (Date.now() - lastAudit > PAYMENT_AUDIT_EVERY_MS) {
+    lastAudit = Date.now();
+    paymentJobs.audit().catch((e) => logger.warn('payment audit failed', { err: e.message }));
+  }
   const completed = await bookings.completeFinishedTrips();
   await stays.completeFinished().catch((e) => logger.warn('complete finished stays failed', { err: e.message }));
-  await stayPayments.expireStale().catch((e) => logger.warn('expire stay holds failed', { err: e.message }));
   await stayRefunds.settle().catch((e) => logger.warn('stay refunds failed', { err: e.message }));
   const nudged = await ratings.nudgeFinishedTrips();
   await bookings.refreshNextDepartures();

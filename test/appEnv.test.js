@@ -63,3 +63,18 @@ test('development is the default on your own computer', () => {
 test('a mistyped APP_ENV stops the server at startup', () => {
   assert.throws(() => loadEnv({ ...PROD_BASICS, APP_ENV: 'test' }), /APP_ENV must be one of/);
 });
+
+test('live Razorpay keys are refused everywhere except the real production server', () => {
+  const live = { RAZORPAY_KEY_ID: 'rzp_live_abc123', RAZORPAY_KEY_SECRET: 'secret' };
+  assert.throws(() => loadEnv({ ...PROD_BASICS, ...live, APP_ENV: 'staging' }), /LIVE key, but this is staging/);
+  assert.throws(() => loadEnv({ ...live, NODE_ENV: '', APP_ENV: '' }), /LIVE key, but this is development/);
+  // The real server may take real money.
+  const { env } = loadEnv({ ...PROD_BASICS, ...live, APP_ENV: '' });
+  assert.equal(env.features.razorpay, true);
+});
+
+test('staging accepts Razorpay test keys', () => {
+  const testKeys = { RAZORPAY_KEY_ID: 'rzp_test_abc123', RAZORPAY_KEY_SECRET: 'secret' };
+  const { env } = loadEnv({ ...PROD_BASICS, ...testKeys, APP_ENV: 'staging' });
+  assert.equal(env.features.razorpay, true);
+});

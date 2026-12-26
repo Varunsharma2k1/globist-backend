@@ -1,119 +1,188 @@
 /**
- * Online payment for hostel/stay bookings (Razorpay), mirroring trips
- * (payments/payments.service.js).
+ * Paying for stay bookings: the stay side of the payments module (mirrors
+ * booking/tripPayments.js for trips). What is paid online comes from the
+ * property's payment mode (stays.paymentPolicy.js):
  *
- *   STAYS_PAY_ONLINE off (today): booking is instant; payment.provider 'none'
- *     (nothing collected online).
- *   STAYS_PAY_ONLINE on:
- *     1. book      -> beds reserved, booking 'pending' until holdExpiresAt,
- *                     a Razorpay order for the server's total (mock order
- *                     without keys). The app gets `checkout` and opens it.
- *     2. paid      -> POST /api/payments/verify (checkout callback) or the
- *                     webhook (payment.captured / order.paid) -> 'confirmed'.
- *     3. not paid  -> payment.failed webhook, or the hold runs out
- *                     (maintenance job) -> 'cancelled' by 'system', beds freed.
- *   Refunds of paid bookings go back through Razorpay (stays.refunds.js);
- *   the refund.processed / refund.failed webhooks finish them.
+ *   pay_at_property  booked and confirmed at once; nothing charged online.
+ *   full_online /    1. book      -> beds reserved, booking 'pending' until
+ *   deposit                         holdExpiresAt, the first payment opened;
+ *                                   the app gets `checkout`.
+ *                    2. paid      -> captured (callback / webhook / reconciliation)
+ *                                   -> applyPayment -> 'confirmed', host told.
+ *                    3. not paid  -> the hold runs out (maintenance job) ->
+ *                                   'cancelled' by 'system', beds freed. Money
+ *                                   that still arrives re-books the beds if free,
+ *                                   else is refunded.
+ *   Refunds of money paid online go through Razorpay (payments/refunds.service).
  *
  * Every transition is a guarded update on the current status, so a repeated
  * webhook, a callback racing the webhook, or two workers never apply twice.
  */
 const env = require('../../config/env');
-const razorpay = require('../../integrations/razorpay');
+const logger = require('../../infra/logger');
 const notifications = require('../notifications/notifications.service');
-const { StayBooking } = require('./stay.models');
+const { Stay, StayBooking } = require('./stay.models');
 const stock = require('./stays.stock');
+const policy = require('./stays.paymentPolicy');
 
+const payments = () => require('../payments/payments.service');
+const refunds = () => require('../payments/refunds.service');
+
+const holdMs = () => env.payments.holdMinutes * 60000;
+
+/** True when properties without a mode are paid online (GET /api/payments/config). */
 const online = () => env.payments.staysOnline;
-const holdMs = () => Math.max(1, env.payments.holdMinutes) * 60000;
 
-/** What a new booking starts as: held until paid when online payment is on. */
-function initialState(now = Date.now()) {
-  return online()
-    ? { status: 'pending', holdExpiresAt: new Date(now + holdMs()), payment: { provider: 'razorpay' } }
-    : { status: 'confirmed', payment: { provider: 'none' } };
+/** What a new booking starts as, from the property's payment plan. */
+function initialState(plan, now = Date.now()) {
+  if (plan.dueNowPaise > 0) {
+    return {
+      status: 'pending',
+      holdExpiresAt: new Date(now + holdMs()),
+      payment: { provider: 'razorpay' },
+      paymentPlan: plan,
+    };
+  }
+  return { status: 'confirmed', payment: { provider: 'none' }, paymentPlan: plan };
+}
+
+const planFor = (stay, totalAmount) => policy.planFor(stay, totalAmount);
+
+/** The first payment for a pending booking (same payment and order on every retry). */
+async function checkout(booking, user) {
+  if (booking.status !== 'pending') return null;
+  const plan = booking.paymentPlan || { dueNowPaise: Math.round(booking.totalAmount * 100), mode: 'full_online' };
+  const payment = await payments().openPayment({
+    kind: 'stay',
+    booking: booking._id,
+    user: booking.user,
+    stage: 'initial',
+    option: plan.mode === 'deposit' ? 'deposit' : 'full',
+    amount: plan.dueNowPaise,
+    expiresAt: booking.holdExpiresAt,
+  });
+  await StayBooking.updateOne(
+    { _id: booking._id, 'payment.orderId': { $in: [null, ''] } },
+    {
+      $set: {
+        'payment.orderId': payment.razorpayOrderId,
+        'payment.amount': plan.dueNowPaise / 100,
+        'payment.status': 'created',
+      },
+    }
+  );
+  return payments().checkoutFor(payment, {
+    user,
+    description: `Stay booking ${String(booking._id).slice(-8).toUpperCase()}`,
+  });
+}
+
+/** Tells the host about a booking once it's confirmed. */
+async function tellHost(b) {
+  const full = await StayBooking.findById(b._id).populate('stay', 'name').populate('agency', 'owner').lean();
+  if (full?.agency?.owner) {
+    notifications.record({
+      user: full.agency.owner,
+      actor: full.user,
+      type: 'new_booking',
+      text: full.stay?.name || 'your stay',
+    });
+  }
 }
 
 /**
- * The gateway order for a pending booking (made once, reused if the app asks
- * again) and everything the app's checkout needs. Amounts in paise.
+ * Captured money -> this stay booking. Returns the paise it used; the rest is
+ * refunded by the payments module. Idempotent (paymentPlan.applied).
  */
-async function checkout(booking, user) {
-  if (booking.status !== 'pending') return null;
-  let orderId = booking.payment?.orderId;
-  let mock = String(orderId || '').startsWith('order_mock_');
-  if (!orderId) {
-    const order = await razorpay.createOrder({
-      amountPaise: Math.round(booking.totalAmount * 100), // the server's total, never the app's
-      receipt: String(booking._id),
-      notes: { kind: 'stay', bookingId: String(booking._id) },
-    });
-    orderId = order.id;
-    mock = Boolean(order.mock);
-    await StayBooking.updateOne(
-      { _id: booking._id, status: 'pending', 'payment.orderId': { $in: [null, ''] } },
-      {
-        $set: {
-          'payment.provider': 'razorpay',
-          'payment.orderId': orderId,
-          'payment.amount': booking.totalAmount,
-          'payment.status': 'created',
-        },
-      }
+async function applyPayment(payment) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const b = await StayBooking.findById(payment.booking);
+    if (!b) return 0;
+    const plan = b.paymentPlan;
+    const prior = plan?.applied?.find((a) => String(a.payment) === String(payment._id));
+    if (prior) return prior.amount;
+    if (b.status === 'cancelled' && b.cancelReason === 'Payment not completed in time') {
+      const revived = await revive(b, payment);
+      if (revived !== null) return revived;
+    }
+    const owed = plan ? plan.dueNowPaise - plan.amountPaidPaise : Math.round(b.totalAmount * 100);
+    const applied = b.status === 'pending' ? Math.min(payment.amountCaptured, Math.max(0, owed)) : 0;
+    const update = {
+      $push: { 'paymentPlan.applied': { payment: payment._id, amount: applied, at: new Date() } },
+      $inc: { 'paymentPlan.amountPaidPaise': applied },
+    };
+    if (applied > 0) {
+      update.$set = {
+        status: 'confirmed',
+        'payment.provider': 'razorpay',
+        'payment.paymentId': payment.razorpayPaymentId,
+        'payment.status': 'paid',
+        'payment.paidAt': new Date(),
+      };
+      update.$unset = { holdExpiresAt: 1 };
+    }
+    const saved = await StayBooking.findOneAndUpdate(
+      { _id: b._id, status: b.status, 'paymentPlan.applied.payment': { $ne: payment._id } },
+      update,
+      { new: true }
     );
-    // Two requests raced: keep whichever order was saved first.
-    orderId = (await StayBooking.findById(booking._id).select('payment.orderId').lean())?.payment?.orderId || orderId;
+    if (!saved) continue;
+    if (applied > 0) await tellHost(saved);
+    else
+      logger.warn('payment arrived for a stay booking that can’t take it: refunding', {
+        payment: String(payment._id),
+        status: b.status,
+      });
+    return applied;
   }
-  return {
-    required: true,
-    provider: 'razorpay',
-    mock, // no keys on the server: the app confirms with the dev-only mock endpoint
-    keyId: razorpay.publicKeyId(),
-    orderId,
-    amount: Math.round(booking.totalAmount * 100),
-    currency: 'INR',
-    holdExpiresAt: booking.holdExpiresAt,
-    name: 'TripTape',
-    description: `Stay booking ${String(booking._id).slice(-8).toUpperCase()}`,
-    prefill: user ? { name: user.name || '', email: user.email || '' } : {},
-  };
+  throw new Error(`Stay booking ${payment.booking} kept changing while applying payment ${payment._id}`);
 }
 
-/** Paid: pending -> confirmed. Idempotent; the host hears about the booking only now. */
-async function confirmByOrder(orderId, paymentId) {
-  const booking = await StayBooking.findOneAndUpdate(
-    { 'payment.orderId': orderId, status: 'pending' },
+/** Money arrived after the hold ran out: take the beds again if they're free. null = refund it. */
+async function revive(b, payment) {
+  if (b.checkIn <= stock.todayIST()) return null;
+  const stay = await Stay.findById(b.stay).select('rooms');
+  const room = stay?.rooms?.find((r) => String(r._id) === String(b.room));
+  if (!room) return null;
+  const dates = stock.nightsBetween(b.checkIn, b.checkOut);
+  try {
+    await stock.reserve(stay._id, room, dates, b.units);
+  } catch {
+    return null;
+  }
+  const applied = Math.min(payment.amountCaptured, b.paymentPlan.dueNowPaise - b.paymentPlan.amountPaidPaise);
+  const saved = await StayBooking.findOneAndUpdate(
+    {
+      _id: b._id,
+      status: 'cancelled',
+      cancelReason: 'Payment not completed in time',
+      'paymentPlan.applied.payment': { $ne: payment._id },
+    },
     {
       $set: {
         status: 'confirmed',
-        'payment.paymentId': paymentId,
+        'payment.provider': 'razorpay',
+        'payment.paymentId': payment.razorpayPaymentId,
         'payment.status': 'paid',
         'payment.paidAt': new Date(),
+        refund: { percent: 0, amount: 0, status: 'none' },
       },
-      $unset: { holdExpiresAt: 1 },
+      $unset: { cancelledBy: 1, cancelledAt: 1, cancelReason: 1, holdExpiresAt: 1 },
+      $inc: { 'paymentPlan.amountPaidPaise': applied },
+      $push: { 'paymentPlan.applied': { payment: payment._id, amount: applied, at: new Date() } },
     },
     { new: true }
-  )
-    .populate('stay', 'name')
-    .populate('agency', 'owner');
-  if (!booking)
-    return { booking: await StayBooking.findOne({ 'payment.orderId': orderId }).lean(), alreadyHandled: true };
-  if (booking.agency?.owner) {
-    notifications.record({
-      user: booking.agency.owner,
-      actor: booking.user,
-      type: 'new_booking',
-      text: booking.stay?.name || 'your stay',
-    });
+  );
+  if (!saved) {
+    await stock.release(stay._id, room._id, dates, b.units);
+    return null;
   }
-  return { booking: booking.toObject(), alreadyHandled: false };
+  logger.info('late payment re-booked an expired stay hold', { booking: String(b._id) });
+  await tellHost(saved);
+  return applied;
 }
 
-/** Not paid (failed, or the hold ran out): pending -> cancelled by 'system', beds back on sale. */
-function failByOrder(orderId) {
-  return failWhere({ 'payment.orderId': orderId }, { reason: 'Payment failed' });
-}
-
+/** Not paid (the hold ran out, or the traveller gave up): pending -> cancelled, beds back on sale. */
 async function failWhere(filter, { reason, by = 'system' }) {
   const b = await StayBooking.findOneAndUpdate(
     { ...filter, status: 'pending' },
@@ -130,18 +199,24 @@ async function failWhere(filter, { reason, by = 'system' }) {
     },
     { new: true }
   ).lean();
-  if (b) await stock.release(b.stay, b.room, stock.nightsBetween(b.checkIn, b.checkOut), b.units);
+  if (!b) return null;
+  await stock.release(b.stay, b.room, stock.nightsBetween(b.checkIn, b.checkOut), b.units);
+  await payments().expireForBooking('stay', b._id, reason);
   return b;
 }
 
-/** Maintenance job (every minute): unpaid holds past their time free their beds. */
+/** Maintenance job (every minute): check the gateway once more, then free unpaid holds past their time. */
 async function expireStale(now = new Date()) {
   const stale = await StayBooking.find({ status: 'pending', holdExpiresAt: { $lt: now } })
-    .select('_id')
+    .select('_id holdExpiresAt')
     .limit(200)
     .lean();
   let n = 0;
-  for (const s of stale) if (await failWhere({ _id: s._id }, { reason: 'Payment not completed in time' })) n += 1;
+  for (const s of stale) {
+    const asked = await payments().syncBooking('stay', s._id);
+    if (!asked && now - s.holdExpiresAt < 15 * 60000) continue;
+    if (await failWhere({ _id: s._id }, { reason: 'Payment not completed in time' })) n += 1;
+  }
   return n;
 }
 
@@ -149,40 +224,64 @@ async function expireStale(now = new Date()) {
 const abandon = (userId, bookingId) =>
   failWhere({ _id: bookingId, user: userId }, { reason: 'Payment not completed', by: 'traveller' });
 
-/** Webhook refund.processed / refund.failed for a stay refund (matched by the gateway's refund id). */
-async function onRefundEvent(refundId, processed) {
-  const set = processed
-    ? { 'refund.status': 'refunded', 'refund.refundedAt': new Date() }
-    : { 'refund.status': 'failed' };
-  const b = await StayBooking.findOneAndUpdate(
-    { 'refund.ref': refundId, 'refund.status': { $in: ['initiated', 'processing'] } },
-    { $set: set },
-    { new: true }
-  )
-    .populate('stay', 'name')
+/** Refunds a cancelled booking's online money (idempotent: one key per payment). */
+async function refundOnline(b, amountRupees) {
+  const paise = Math.round(amountRupees * 100);
+  if (paise < 100 || !b.paymentPlan || b.paymentPlan.amountPaidPaise <= 0) return;
+  await refunds().refundAcross({
+    kind: 'stay',
+    booking: b._id,
+    amount: paise,
+    reason: 'cancellation',
+    keyPrefix: `cancel:${b._id}`,
+  });
+}
+
+/** Keeps the booking's refund record (what the app shows) in step with its Refund records. */
+async function onRefundUpdate(refund) {
+  if (!['cancellation', 'admin'].includes(refund.reason)) return;
+  const { Refund } = require('../payments/payment.models');
+  const all = await Refund.find({ kind: 'stay', booking: refund.booking, reason: 'cancellation' })
+    .sort({ createdAt: 1 })
     .lean();
-  if (b && processed) {
+  const processed = all.filter((r) => r.status === 'processed').reduce((s, r) => s + r.amount, 0);
+  await StayBooking.updateOne({ _id: refund.booking }, { $max: { 'paymentPlan.amountRefundedPaise': processed } });
+  const b = await StayBooking.findById(refund.booking).populate('stay', 'name').lean();
+  if (!b?.refund || ['none', undefined].includes(b.refund.status)) return;
+  // A failed refund that an admin retried counts as in progress again.
+  const open = all.some((r) => ['pending', 'processing'].includes(r.status));
+  let status = 'initiated';
+  if (processed >= Math.round(b.refund.amount * 100)) status = 'refunded';
+  else if (open) status = all.some((r) => ['processing', 'processed'].includes(r.status)) ? 'processing' : 'initiated';
+  else if (all.some((r) => r.status === 'failed')) status = 'failed';
+  const ref = [...all].reverse().find((r) => r.razorpayRefundId)?.razorpayRefundId;
+  const done = await StayBooking.findOneAndUpdate(
+    { _id: b._id, 'refund.status': { $nin: ['refunded', status] } },
+    {
+      $set: {
+        'refund.status': status,
+        ...(ref ? { 'refund.ref': ref } : {}),
+        ...(status === 'refunded' ? { 'refund.refundedAt': new Date() } : {}),
+      },
+    }
+  );
+  if (done && status === 'refunded') {
     notifications.record({
       user: b.user,
       type: 'stay_refunded',
       text: `Your refund of ₹${b.refund.amount.toLocaleString('en-IN')} for ${b.stay?.name || 'your stay'} is done.`,
     });
   }
-  return Boolean(b);
 }
-
-/** Which kind of booking a gateway order belongs to (trip bookings live in another collection). */
-const ownsOrder = (orderId, userId) =>
-  StayBooking.exists({ 'payment.orderId': orderId, ...(userId ? { user: userId } : {}) });
 
 module.exports = {
   online,
+  planFor,
   initialState,
   checkout,
-  confirmByOrder,
-  failByOrder,
+  applyPayment,
   expireStale,
   abandon,
-  onRefundEvent,
-  ownsOrder,
+  refundOnline,
+  onRefundUpdate,
 };

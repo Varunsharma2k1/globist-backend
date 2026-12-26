@@ -6,7 +6,8 @@
 #
 #   triptape-api     web     HTTP API + chat sockets
 #   triptape-redis   Redis   cache, rate limits, seat holds, job queue
-#   triptape-worker  worker  transcoding, view-count flush, notifications, news
+#   triptape-worker  worker  transcoding, view-count flush, notifications, news,
+#                            payment jobs (refunds, hold expiry, reconciliation)
 #
 #   triptape-api-staging  web  the TEST copy (branch `staging`), used by the
 #                              "TripTape Test" app. Its own database and keys;
@@ -64,6 +65,20 @@ services:
       # X-Admin-Key for adding facts/questions and the 6 AM refresh trigger.
       - key: ADMIN_API_KEY
         sync: false
+      # Razorpay (docs/payment-system.md). Use rzp_test_ keys until go-live.
+      # Without keys, payments run in mock mode (nothing is charged).
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      # Trips/stays are booked without paying online until these are 'true'.
+      # Turn on only once the app build with Razorpay Checkout is live.
+      - key: TRIPS_PAY_ONLINE
+        value: 'false'
+      - key: STAYS_PAY_ONLINE
+        value: 'false'
 
   # Redis for everything shared between servers. `noeviction` because the job
   # queue lives here too: when memory is full Redis must refuse new writes,
@@ -122,6 +137,17 @@ services:
         fromService: { type: web, name: triptape-api, envVarKey: SENTRY_DSN }
       - key: ANTHROPIC_API_KEY
         fromService: { type: web, name: triptape-api, envVarKey: ANTHROPIC_API_KEY }
+      # The worker sends refunds and reconciles payments with Razorpay.
+      - key: RAZORPAY_KEY_ID
+        fromService: { type: web, name: triptape-api, envVarKey: RAZORPAY_KEY_ID }
+      - key: RAZORPAY_KEY_SECRET
+        fromService: { type: web, name: triptape-api, envVarKey: RAZORPAY_KEY_SECRET }
+      - key: RAZORPAY_WEBHOOK_SECRET
+        fromService: { type: web, name: triptape-api, envVarKey: RAZORPAY_WEBHOOK_SECRET }
+      - key: TRIPS_PAY_ONLINE
+        fromService: { type: web, name: triptape-api, envVarKey: TRIPS_PAY_ONLINE }
+      - key: STAYS_PAY_ONLINE
+        fromService: { type: web, name: triptape-api, envVarKey: STAYS_PAY_ONLINE }
 
   # ── Staging: the test copy ────────────────────────────────────────────
   # Same code as production, deployed from the `staging` branch. The
@@ -216,3 +242,11 @@ services:
         sync: false
       - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
+      # Payments ON here (production keeps them off until go-live), so every
+      # booking goes through checkout and the whole flow can be tested. With
+      # no Razorpay keys the app shows a pretend checkout; with test keys it
+      # opens the real Razorpay sheet (test cards/UPI, no money moves).
+      - key: TRIPS_PAY_ONLINE
+        value: 'true'
+      - key: STAYS_PAY_ONLINE
+        value: 'true'

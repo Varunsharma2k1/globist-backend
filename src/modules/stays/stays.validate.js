@@ -63,6 +63,19 @@ function rooms(value) {
   });
 }
 
+/** How guests pay (stays.paymentPolicy.js): { mode, depositPercent? }. */
+function paymentPolicy(value) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object') throw bad('Payment settings are not valid');
+  const { MODES, DEPOSIT } = require('./stays.paymentPolicy');
+  const mode = oneOf(value.mode, 'Payment mode', MODES);
+  if (!mode) throw bad('Pick how guests pay');
+  if (mode !== 'deposit') return { mode };
+  const depositPercent =
+    int(value.depositPercent, 'Deposit', { min: DEPOSIT.min, max: DEPOSIT.max }) ?? DEPOSIT.default;
+  return { mode, depositPercent };
+}
+
 /** A property, create = name/location/rooms required. */
 function stay(body = {}, { creating = false, ownerId } = {}) {
   return clean({
@@ -78,6 +91,7 @@ function stay(body = {}, { creating = false, ownerId } = {}) {
     checkOutTime: time(body.checkOutTime, 'Check-out time'),
     gstPercent: body.gstPercent === undefined ? undefined : oneOf(Number(body.gstPercent), 'GST', GST_RATES),
     cancellationPolicy: oneOf(body.cancellationPolicy, 'Cancellation policy', POLICIES),
+    paymentPolicy: paymentPolicy(body.paymentPolicy),
     rooms: rooms(body.rooms),
   });
 }

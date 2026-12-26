@@ -13,10 +13,6 @@ const Trip = require('../trips/trip.model');
 const catalog = require('../trips/catalogCache');
 const Booking = require('../booking/booking.model');
 const Reel = require('../reels/reel.model');
-const User = require('../users/user.model');
-const notifications = require('../notifications/notifications.service');
-const seatBank = require('../booking/seats');
-const { undoRewards } = require('../booking/booking.service');
 const payout = require('./payout.service');
 
 const PRIVATE_FIELDS = ['phone', 'gstin', ...Agency.PAYOUT_FIELDS].map((field) => `+${field}`).join(' ');
@@ -252,32 +248,18 @@ async function listBookings(user, { scope = 'upcoming', tripId } = {}) {
  * Points the traveller spent go back to them and they're told in-app.
  * Money refunds go through payments/support, not here.
  */
+/** The agency calls off an upcoming booking: the traveller gets back everything they paid. */
 async function cancelBooking(user, bookingId) {
   if (!mongoose.isValidObjectId(bookingId)) throw new HttpError(404, 'Booking not found');
   const agency = await requireMyAgency(user);
-  const booking = await Booking.findOne({ _id: bookingId, agency: agency._id }).populate('trip', 'name');
-  if (!booking) throw new HttpError(404, 'Booking not found');
-  if (booking.status === 'cancelled') throw new HttpError(400, 'Booking already cancelled');
-  if (booking.status === 'completed' || booking.checkIn.getTime() <= Date.now()) {
-    throw new HttpError(409, 'This trip has already started, so it can’t be cancelled.', 'TRIP_STARTED');
-  }
-  const wasConfirmed = booking.status === 'confirmed';
-  booking.status = 'cancelled';
-  booking.cancelledBy = 'agency';
-  booking.cancelledAt = new Date();
-  await booking.save();
-  await seatBank.release(booking);
-  await undoRewards(booking, { wasConfirmed });
-  if (booking.referralPointsUsed > 0) {
-    await User.updateOne({ _id: booking.user }, { $inc: { referralPoints: booking.referralPointsUsed } });
-  }
-  notifications.record({
-    user: booking.user,
-    actor: user._id,
-    type: 'booking_cancelled',
-    text: booking.trip?.name || 'your trip',
+  const tripPayments = require('../booking/tripPayments');
+  const booking = await tripPayments.cancel(bookingId, {
+    filter: { agency: agency._id },
+    by: 'agency',
+    actorId: user._id,
+    reason: 'agency',
   });
-  return booking;
+  return Booking.findById(booking._id).populate('trip', 'name');
 }
 
 module.exports = {

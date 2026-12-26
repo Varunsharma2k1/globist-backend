@@ -44,6 +44,11 @@ const staySchema = new Schema(
     gstPercent: { type: Number, enum: [0, 5, 12, 18], default: 0 },
     // How much a traveller gets back on cancelling (see stays.refunds.js).
     cancellationPolicy: { type: String, enum: ['flexible', 'moderate', 'strict'], default: 'moderate' },
+    // How guests pay (stays.paymentPolicy.js). No mode = follows STAYS_PAY_ONLINE.
+    paymentPolicy: {
+      mode: { type: String, enum: ['pay_at_property', 'full_online', 'deposit'] },
+      depositPercent: { type: Number, min: 10, max: 90 },
+    },
     rooms: { type: [roomSchema], default: [] },
     startingPrice: { type: Number, default: 0 }, // cheapest room/bed per night
     status: { type: String, enum: ['draft', 'live', 'paused'], default: 'draft' },
@@ -99,6 +104,23 @@ const bookingSchema = new Schema(
       currency: { type: String, default: 'INR' },
       status: { type: String, enum: ['created', 'paid', 'failed'] },
       paidAt: Date,
+    },
+    // The payment plan at booking time (stays.paymentPolicy.js) and what was paid, in paise.
+    paymentPlan: {
+      type: new Schema(
+        {
+          mode: { type: String, enum: ['pay_at_property', 'full_online', 'deposit'], immutable: true },
+          depositPercent: { type: Number, immutable: true },
+          totalPaise: { type: Number, min: 0, immutable: true },
+          dueNowPaise: { type: Number, min: 0, immutable: true }, // paid online when booking
+          payAtPropertyPaise: { type: Number, min: 0, immutable: true }, // paid to the host on arrival
+          amountPaidPaise: { type: Number, min: 0, default: 0 },
+          amountRefundedPaise: { type: Number, min: 0, default: 0 },
+          applied: [{ _id: false, payment: Schema.Types.ObjectId, amount: Number, at: Date }],
+        },
+        { _id: false }
+      ),
+      default: undefined,
     },
     // 'system' = an unpaid hold that expired or whose payment failed.
     cancelledBy: { type: String, enum: ['traveller', 'host', 'system'] },
