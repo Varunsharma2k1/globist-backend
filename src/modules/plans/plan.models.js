@@ -18,12 +18,17 @@ const LIMITS = {
   activeInvitesPerPlan: 5,
   inviteDays: 7,
   inviteUses: 20,
+  joinRequests: 50, // waiting for an admin's OK
 };
+
+/** Who may do what in a group (WhatsApp-style). 'all' members or 'admins' only. */
+const WHO = ['all', 'admins'];
 
 const memberSchema = new Schema(
   {
     user: ref('User'),
-    role: { type: String, enum: ['owner', 'member'], default: 'member' },
+    // owner: made the group (an admin nobody can remove); admin; member.
+    role: { type: String, enum: ['owner', 'admin', 'member'], default: 'member' },
     joinedAt: { type: Date, default: Date.now },
   },
   { _id: false }
@@ -42,7 +47,20 @@ const planSchema = new Schema(
       budgetMax: Number,
       vibes: [String],
     },
+    // The group's description (like WhatsApp's), shown on Group info.
+    description: { type: String, trim: true, maxlength: 300, default: '' },
     members: { type: [memberSchema], default: [] },
+    settings: {
+      editInfo: { type: String, enum: WHO, default: 'all' }, // name + description
+      sendMessages: { type: String, enum: WHO, default: 'all' }, // the group chat
+      addMembers: { type: String, enum: WHO, default: 'all' }, // invite links
+      approveMembers: { type: Boolean, default: false }, // joins via link wait for an admin
+    },
+    // People who asked to join (approveMembers on), oldest first.
+    requests: {
+      type: [{ _id: false, user: ref('User'), at: { type: Date, default: Date.now } }],
+      default: [],
+    },
     status: { type: String, enum: ['planning', 'decided', 'archived'], default: 'planning' },
     decided: { item: ref('PlanItem', false), trip: ref('Trip', false), at: Date },
     conversation: ref('Conversation', false),
@@ -119,4 +137,5 @@ module.exports = {
   Plan: mongoose.model('Plan', planSchema),
   PlanItem: mongoose.model('PlanItem', itemSchema),
   PlanInvite: mongoose.model('PlanInvite', inviteSchema),
+  WHO,
 };

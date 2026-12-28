@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 
 process.env.SEED_ON_EMPTY = 'false';
 process.env.MONGO_URI = '';
+process.env.BOOKING_MODE = 'razorpay'; // the in-app flow; WhatsApp mode: bookingRequests.test.js
 process.env.REDIS_URL = '';
 process.env.RATE_LIMIT_AUTH_MAX = '1000';
 

@@ -72,6 +72,24 @@ const env = {
     referralPercent: Math.min(Math.max(num('REFERRAL_REWARD_PERCENT', 0.5), 0), 10),
   },
 
+  // How Book works. 'whatsapp' (launch): no money through TripTape; Book opens a
+  // WhatsApp chat with the agency, the traveller pays them, we record it.
+  // 'razorpay': in-app payments (kept for later, off for now).
+  booking: {
+    mode: str('BOOKING_MODE', 'whatsapp').toLowerCase() === 'razorpay' ? 'razorpay' : 'whatsapp',
+    // Seats stay held this long for a request until the traveller says they paid.
+    requestHoldHours: Math.min(Math.max(num('BOOKING_REQUEST_HOLD_HOURS', 48), 1), 168),
+    // Open (unpaid) requests one traveller can hold at once: stops seat-blocking.
+    maxOpenRequests: Math.min(Math.max(num('BOOKING_MAX_OPEN_REQUESTS', 3), 1), 20),
+    disputeDays: 7, // an agency can object until this many days after the trip ends
+  },
+  checkin: { radiusKm: Math.min(Math.max(num('CHECKIN_RADIUS_KM', 75), 1), 500) },
+  points: {
+    unlockDays: Math.min(Math.max(num('POINTS_UNLOCK_DAYS', 7), 0), 60),
+    monthlyCap: Math.max(num('POINTS_MONTHLY_CAP', 2000), 0),
+    redeemEnabled: bool('POINTS_REDEEM_ENABLED', false),
+  },
+
   auth: {
     jwtSecret: str('JWT_SECRET', 'triptape-dev-secret'),
     // Access tokens are short; the app renews them silently with the refresh token.
@@ -196,7 +214,7 @@ const env = {
     // Also keep every non-live state's guide warm (else: filled when first opened).
     prewarmAll: bool('HUB_NEWS_PREWARM_ALL', false),
   },
-  // Daily "Did you know?" facts + Question of the day: Claude (with web
+  // Daily "Did you know?" facts: Claude (with web
   // search) writes a new set every day at 6 AM IST, using ANTHROPIC_API_KEY.
   // Off without the key, or with DAILY_AI_ENABLED=false: the app then shows
   // the evergreen rotation. ~1 Claude call a day.
@@ -204,7 +222,7 @@ const env = {
     aiEnabled: bool('DAILY_AI_ENABLED', true),
     model: str('DAILY_AI_MODEL', 'claude-opus-5-5'),
   },
-  // Admin-only content routes (add/edit facts and questions) take this in the
+  // Admin-only content routes (add/edit facts) take this in the
   // X-Admin-Key header. Unset = those routes are closed.
   admin: { apiKey: str('ADMIN_API_KEY') },
   // Demo data (fake agencies/trips + demo logins). Never on the real

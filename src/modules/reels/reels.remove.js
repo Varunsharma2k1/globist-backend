@@ -70,6 +70,7 @@ async function removeReels(reels) {
       ? StayBooking.updateMany({ _id: { $in: stayBookingIds } }, { $set: { tapeUsedAt: now } })
       : null,
   ]);
+  await require('../points/points.service').voidForReels(ids); // unlocked points stay; pending ones never count
   await feed.onReelsRemoved(reels);
   await cache.del('reels:trending:v1').catch(() => {});
   await removeFiles(reels);

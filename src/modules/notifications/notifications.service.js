@@ -53,11 +53,13 @@ const PUSH_TEXT = {
   booking: (_name, text) => `You're going! ${text} is booked 🎒`,
   milestone: (_name, text) => text,
   trending: (_name, text) => text,
+  booking_paid: (name, text) => `${name} says they paid for ${text}. Not your customer? Tell us.`,
   new_booking: (name, text) => `New booking 🎉 ${name} booked ${text}`,
   booking_cancelled: (name, text) =>
     `${name} cancelled your ${text} booking. Any points you used are back in your wallet.`,
   rate_trip: (_name, text) => `How was ${text}? Tap to rate it ⭐`,
   plan_joined: (name, text) => `${name} joined your plan “${text}”`,
+  plan_join_request: (name, text) => `${name} asked to join “${text}”`,
   plan_item_added: (name, text) => `${name} shortlisted ${text}`,
   plan_decided: (name, text) => `It's decided: ${text} 🎒 Tap to book your seat`,
   plan_poll: (name, text) => `${name} started a vote: ${text} 🗳️`,
@@ -68,7 +70,6 @@ const PUSH_TEXT = {
   stay_refunded: (_name, text) => text,
   rating_reply: (name, text) => `${name} replied to your review: “${text}”`,
   pass_joined: (name, text) => `${name} joined your ${text} pass 🎒`,
-  qotd_mention: (name, text) => `${name} mentioned you: “${text}”`,
 };
 
 const placeOf = (location) =>
@@ -83,9 +84,9 @@ const placeOf = (location) =>
  * Likes and follows DON'T come here: they're high-volume, so they're
  * batched into one grouped row each ("Riya and 24 others…") by grouped.js.
  */
-async function record({ user, actor, type, reel, booking, plan, question, text = '' }) {
+async function record({ user, actor, type, reel, booking, plan, text = '' }) {
   if (!user || (actor && String(actor) === String(user))) return;
-  await Notification.create({ user, actor, type, reel, booking, plan, question, text: String(text).slice(0, 200) });
+  await Notification.create({ user, actor, type, reel, booking, plan, text: String(text).slice(0, 200) });
   const who = actor ? (await User.findById(actor).select('name').lean())?.name || 'Someone' : 'TripTape';
   const where = reel ? placeOf((await Reel.findById(reel).select('location').lean())?.location) : '';
   notify(user, {
@@ -96,7 +97,6 @@ async function record({ user, actor, type, reel, booking, plan, question, text =
       reel: reel ? String(reel) : '',
       booking: booking ? String(booking) : '',
       plan: plan ? String(plan) : '',
-      question: question ? String(question) : '',
     },
   }).catch(() => {});
 }

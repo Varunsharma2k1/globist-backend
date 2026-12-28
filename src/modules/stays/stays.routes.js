@@ -7,6 +7,10 @@
  *   GET    /places                   places with live stays, most first (search chips)
  *   GET    /states                   live stays grouped by state, each with its places (Home cards)
  *   GET    /bookings/mine            my stay bookings
+ *   GET    /bookings/:id/whatsapp    WhatsApp mode: the chat link again
+ *   POST   /bookings/:id/mark-paid   { proofKey? } "I've paid" -> { booking } (confirmed)
+ *   GET    /bookings/:id/payment-proof  expiring link to my screenshot
+ *   POST   /bookings/:id/check-in    { lat, lng, mocked? } on arrival
  *   POST   /bookings/:id/checkout    pay again for a booking awaiting payment -> { ...booking, checkout }
  *   GET    /bookings/:id/cancel-quote  what cancelling now refunds (+ reasons)
  *   POST   /bookings/:id/cancel      { reason?, expectRefund? } -> refund worked out on the server
@@ -20,14 +24,18 @@
  *   GET / · POST / · GET /:id · PATCH /:id
  *   GET  /bookings/list?scope=&stayId=
  *   POST /bookings/:id/cancel
+ *   POST /bookings/:id/dispute { reason }   GET /bookings/:id/payment-proof
  */
 const express = require('express');
 const { auth, optionalAuth } = require('../../shared/middleware/auth');
 const rateLimit = require('../../shared/middleware/rateLimit');
+const env = require('../../config/env');
 const { asyncHandler, HttpError } = require('../../shared/http');
 const pub = require('./stays.public');
 const { states } = require('./stays.states');
 const host = require('./stays.host');
+const stayRequests = require('./stays.requests');
+const stayCheckin = require('./stays.checkin');
 const validate = require('./stays.validate');
 
 const h = (fn) => asyncHandler(async (req, res) => res.json(await fn(req, res)));
@@ -71,11 +79,40 @@ travellers.get(
   browse,
   h((req) => pub.cancelQuote(req.user._id, req.params.id))
 );
+// WhatsApp bookings (BOOKING_MODE=whatsapp): reopen the chat, "I've paid", screenshot, check-in.
+travellers.get(
+  '/bookings/:id/whatsapp',
+  auth,
+  h((req) => stayRequests.linkFor(req.user, req.params.id))
+);
+travellers.post(
+  '/bookings/:id/mark-paid',
+  auth,
+  rateLimit({ name: 'stays-mark-paid', max: 30 }),
+  h(async (req) => ({
+    booking: await stayRequests.markPaid(req.user, req.params.id, { proofKey: req.body?.proofKey }),
+  }))
+);
+travellers.get(
+  '/bookings/:id/payment-proof',
+  auth,
+  h((req) => stayRequests.proofLink(req.user, req.params.id))
+);
+travellers.post(
+  '/bookings/:id/check-in',
+  auth,
+  rateLimit({ name: 'stays-checkin', max: 20 }),
+  h((req) => stayCheckin.checkIn(req.user, req.params.id, req.body || {}))
+);
 travellers.post(
   '/bookings/:id/checkout',
   auth,
   rateLimit({ name: 'stays-checkout', max: 30 }),
-  h((req) => pub.resumeCheckout(req.user, req.params.id))
+  h((req) => {
+    if (env.booking.mode !== 'razorpay')
+      throw new HttpError(409, 'Payments happen with the host directly', 'NO_IN_APP_PAYMENTS');
+    return pub.resumeCheckout(req.user, req.params.id);
+  })
 );
 travellers.post(
   '/bookings/:id/cancel',
@@ -133,6 +170,18 @@ hosts.post(
   '/bookings/:id/cancel',
   writes,
   h((req) => host.cancel(req.user, req.params.id))
+);
+// WhatsApp bookings: object to one, or see the guest's payment screenshot.
+hosts.post(
+  '/bookings/:id/dispute',
+  writes,
+  h((req) =>
+    stayRequests.dispute(req.user, req.params.id, { reason: req.body?.reason }, { cancelBooking: host.cancel })
+  )
+);
+hosts.get(
+  '/bookings/:id/payment-proof',
+  h((req) => stayRequests.proofLink(req.user, req.params.id, { asHost: true }))
 );
 hosts.get(
   '/:id',

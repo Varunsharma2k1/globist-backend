@@ -24,11 +24,20 @@ const notifications = require('../notifications/notifications.service');
 const { StayBooking } = require('./stay.models');
 const stock = require('./stays.stock');
 
-const online = () => env.payments.staysOnline;
+// In-app payment exists only in razorpay booking mode (BOOKING_MODE).
+const online = () => env.payments.staysOnline && env.booking.mode === 'razorpay';
 const holdMs = () => Math.max(1, env.payments.holdMinutes) * 60000;
 
 /** What a new booking starts as: held until paid when online payment is on. */
 function initialState(now = Date.now()) {
+  // WhatsApp mode: beds held until the guest says they paid the host (stays.requests.js).
+  if (env.booking.mode === 'whatsapp') {
+    return {
+      status: 'requested',
+      holdExpiresAt: new Date(now + env.booking.requestHoldHours * 3600000),
+      payment: { provider: 'none' },
+    };
+  }
   return online()
     ? { status: 'pending', holdExpiresAt: new Date(now + holdMs()), payment: { provider: 'razorpay' } }
     : { status: 'confirmed', payment: { provider: 'none' } };

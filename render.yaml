@@ -58,10 +58,10 @@ services:
         sync: false
       - key: SENTRY_DSN
         sync: false
-      # Claude: live region news + the daily facts / Question of the day.
+      # Claude: live region news + the daily "Did you know?" facts.
       - key: ANTHROPIC_API_KEY
         sync: false
-      # X-Admin-Key for adding facts/questions and the 6 AM refresh trigger.
+      # X-Admin-Key for adding facts and the 6 AM refresh trigger.
       - key: ADMIN_API_KEY
         sync: false
 

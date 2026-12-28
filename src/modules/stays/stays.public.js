@@ -16,9 +16,12 @@ const { tapeReward } = require('../booking/rewards');
 const refunds = require('./stays.refunds');
 const payments = require('./stays.payments');
 const stock = require('./stays.stock');
+const stayRequests = require('./stays.requests');
+const env = require('../../config/env');
+const User = require('../users/user.model');
 
 const CARD = 'name kind location photos startingPrice rooms.kind amenities agency region';
-const AGENCY = 'name isVerified owner rating reviewCount code';
+const AGENCY = 'name isVerified owner rating reviewCount code phoneVerified';
 
 const card = (s) => ({
   id: String(s._id),
@@ -186,6 +189,9 @@ async function detail(stayId, { checkIn, checkOut } = {}) {
       ...refunds.describe(stay.cancellationPolicy),
       schedule: ISO_DAY.test(checkIn || '') ? refunds.schedule(stay.cancellationPolicy, checkIn, stock.todayIST()) : [],
     },
+    // WhatsApp mode: Book works once the host's phone is verified (the number never leaves the server).
+    bookingMode: env.booking.mode,
+    bookingsOpen: env.booking.mode !== 'whatsapp' || Boolean(stay.agency.isVerified && stay.agency.phoneVerified),
     host: {
       id: String(stay.agency._id),
       name: stay.agency.name,
@@ -251,6 +257,16 @@ async function book(user, stayId, body = {}) {
     throw new HttpError(400, `Up to ${maxGuests} guests for this booking`);
   }
   const phone = typeof body.phone === 'string' ? body.phone.replace(/[^\d+]/g, '').slice(0, 15) : '';
+  // WhatsApp mode: the same open request comes back (no second hold); host must be reachable.
+  const open = await StayBooking.findOne({
+    user: user._id,
+    stay: stay._id,
+    checkIn: body.checkIn,
+    status: 'requested',
+  }).lean();
+  if (open) return { ...(await stayRequests.finish(open, stay)), existing: true };
+  await stayRequests.prepare(user, stay);
+  const referrer = await referrerOf(user, body);
 
   const price = quote(stay, room, dates.length, units);
   await stock.reserve(stay._id, room, dates, units);
@@ -273,13 +289,24 @@ async function book(user, stayId, body = {}) {
       clientKey,
       ...price,
       rewards: { tape: tapeReward(price.baseAmount) }, // same rule as a trip's tape reward
+      ...referrer,
       cancellationPolicy: stay.cancellationPolicy || refunds.DEFAULT_POLICY,
       ...payments.initialState(), // confirmed now, or held until paid online
     });
   } catch (err) {
     await stock.release(stay._id, room._id, dates, units);
-    if (err.code === 11000 && clientKey) {
+    if (err.code === 11000 && clientKey && err.keyPattern?.clientKey) {
       return withCheckout(await StayBooking.findOne({ user: user._id, clientKey }).lean(), user);
+    }
+    if (err.code === 11000 && err.keyPattern?.checkIn) {
+      // Two taps at once: the other one made the request.
+      const other = await StayBooking.findOne({
+        user: user._id,
+        stay: stay._id,
+        checkIn: body.checkIn,
+        status: 'requested',
+      }).lean();
+      if (other) return { ...(await stayRequests.finish(other, stay)), existing: true };
     }
     throw err;
   }
@@ -287,7 +314,22 @@ async function book(user, stayId, body = {}) {
   if (booking.status === 'confirmed' && stay.agency.owner) {
     notifications.record({ user: stay.agency.owner, actor: user._id, type: 'new_booking', text: stay.name });
   }
+  if (booking.status === 'requested') return stayRequests.finish(booking.toObject(), stay);
   return withCheckout(booking.toObject(), user);
+}
+
+/** Booked from someone's tape (or a named user): that person, if real and not you. */
+async function referrerOf(user, { sourceReel, referredBy } = {}) {
+  let id = null;
+  let reelId;
+  if (mongoose.isValidObjectId(sourceReel)) {
+    const reel = await Reel.findById(sourceReel).select('user').lean();
+    id = reel?.user || null;
+    reelId = reel?._id;
+  }
+  if (!id && mongoose.isValidObjectId(referredBy)) id = referredBy;
+  if (!id || String(id) === String(user._id) || !(await User.exists({ _id: id }))) return {};
+  return { referredBy: id, referralStatus: 'pending', sourceReel: reelId };
 }
 
 /** A booking awaiting payment carries `checkout`: what the app's payment sheet needs (amounts in paise). */
@@ -328,7 +370,10 @@ async function withTape(userId, list) {
     : new Set();
   const today = stock.todayIST();
   return list.map(({ rewards, ...b }) => ({
-    ...b,
+    ...stayRequests.publicView(b),
+    myCheckin: (b.checkins || []).find((c) => String(c.user) === String(userId))
+      ? { passed: (b.checkins || []).some((c) => String(c.user) === String(userId) && c.passed) }
+      : null,
     tape: {
       reward: tapeRewardOf({ rewards, ...b }),
       open: stayFinished(b, today),
@@ -432,6 +477,10 @@ async function cancel(userId, bookingId, body = {}) {
     return gone;
   }
   const today = stock.todayIST();
+  if (b.status === 'expired') throw new HttpError(409, 'This request already expired', 'REQUEST_EXPIRED');
+  if (b.status === 'requested' || (b.payment?.provider === 'none' && env.booking.mode === 'whatsapp')) {
+    return cancelDirect(userId, b, today, body);
+  }
   if (!cancellable(b, today)) throw new HttpError(409, 'Only stays that haven’t started can be cancelled');
   const q = refunds.quote(b, { today });
   // The app may show an older quote (left open past midnight): refuse if the refund has changed since.
@@ -461,6 +510,42 @@ async function cancel(userId, bookingId, body = {}) {
     notifications.record({ user: owner, actor: userId, type: 'traveller_cancelled', text: b.stay?.name || 'a stay' });
   }
   return updated;
+}
+
+/**
+ * WhatsApp bookings: the money (if any) is between guest and host, so there's
+ * no refund to work out here. Beds go back on sale; the host is told.
+ */
+async function cancelDirect(userId, b, today, body) {
+  if (!['requested', 'confirmed'].includes(b.status) || b.checkIn <= today) {
+    throw new HttpError(409, 'Only stays that haven’t started can be cancelled');
+  }
+  const reason = refunds.REASONS.includes(body.reason) ? body.reason : undefined;
+  const updated = await StayBooking.findOneAndUpdate(
+    { _id: b._id, user: userId, status: b.status },
+    {
+      $set: {
+        status: 'cancelled',
+        cancelledBy: 'traveller',
+        cancelledAt: new Date(),
+        cancelReason: reason,
+        refund: { status: 'none' },
+      },
+    },
+    { returnDocument: 'after' }
+  )
+    .select('-clientKey')
+    .lean();
+  if (!updated) throw new HttpError(409, 'This booking changed. Pull to refresh.');
+  await stock.release(b.stay._id || b.stay, b.room, stock.nightsBetween(b.checkIn, b.checkOut), b.units);
+  const owner = (await Agency.findById(b.agency).select('owner').lean())?.owner;
+  if (owner && b.status === 'confirmed') {
+    notifications.record({ user: owner, actor: userId, type: 'traveller_cancelled', text: b.stay?.name || 'a stay' });
+  }
+  return {
+    ...stayRequests.publicView(updated),
+    message: 'Booking cancelled. Any refund is handled directly by the host.',
+  };
 }
 
 module.exports = {

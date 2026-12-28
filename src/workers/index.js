@@ -18,6 +18,10 @@ const { processGroupJob } = require('../modules/notifications/grouped');
 const { flushCounters } = require('../modules/engagement/engagement.service');
 const payments = require('../modules/payments/payments.service');
 const bookings = require('../modules/booking/booking.service');
+const bookingRequests = require('../modules/booking/requests.service');
+const stayRequests = require('../modules/stays/stays.requests');
+const points = require('../modules/points/points.service');
+const { settleReferrals } = require('../modules/points/referrals');
 const ratings = require('../modules/reviews/ratings.service');
 const stays = require('../modules/stays/stays.public');
 const stayRefunds = require('../modules/stays/stays.refunds');
@@ -44,14 +48,22 @@ async function processCountersJob() {
 
   const flushed = await flushCounters();
   const expired = await payments.expireStaleHolds();
+  // WhatsApp requests nobody marked paid in time: free their seats.
+  await bookingRequests
+    .expireRequests()
+    .catch((e) => logger.warn('expire booking requests failed', { err: e.message }));
+  await stayRequests.expireRequests().catch((e) => logger.warn('expire stay requests failed', { err: e.message }));
   const completed = await bookings.completeFinishedTrips();
+  // Points: referrals for trips that just completed, then whatever is due to unlock.
+  await settleReferrals().catch((e) => logger.warn('settle referrals failed', { err: e.message }));
+  await points.unlockDue().catch((e) => logger.warn('unlock points failed', { err: e.message }));
   await stays.completeFinished().catch((e) => logger.warn('complete finished stays failed', { err: e.message }));
   await stayPayments.expireStale().catch((e) => logger.warn('expire stay holds failed', { err: e.message }));
   await stayRefunds.settle().catch((e) => logger.warn('stay refunds failed', { err: e.message }));
   const nudged = await ratings.nudgeFinishedTrips();
   await bookings.refreshNextDepartures();
   await heartbeat.beat().catch(() => {}); // "the worker is alive", for /api/health/deps
-  // Today's AI facts + question, from 6 AM IST (a cheap check once it's done).
+  // Today's AI facts, from 6 AM IST (a cheap check once it's done).
   dailyAi.ensureToday().catch(() => {});
   if (flushed || expired || completed || nudged) logger.debug('maintenance', { flushed, expired, completed, nudged });
 }

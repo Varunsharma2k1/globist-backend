@@ -17,6 +17,7 @@ const notificationSchema = new mongoose.Schema(
         'milestone',
         'trending',
         'new_booking',
+        'booking_paid',
         'booking_cancelled',
         'rate_trip',
         'traveller_cancelled',
@@ -25,19 +26,18 @@ const notificationSchema = new mongoose.Schema(
         'rating_reply',
         // Group trip plans
         'plan_joined',
+        'plan_join_request', // someone asked to join a group I admin
         'plan_item_added',
         'plan_decided',
         'plan_removed',
         'plan_poll', // a vote was started in a plan
         'pass_joined', // a co-traveller joined your booking's pass
-        'qotd_mention', // someone @mentioned you in the Question-of-the-day discussion
       ],
       required: true,
     },
     reel: { type: mongoose.Schema.Types.ObjectId, ref: 'Reel' },
     booking: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking' }, // rate_trip: which trip to rate
     plan: { type: mongoose.Schema.Types.ObjectId, ref: 'Plan' }, // plan_*: which group plan
-    question: { type: mongoose.Schema.Types.ObjectId, ref: 'DailyQuestion' }, // qotd_mention: which discussion
     text: { type: String, maxlength: 200, default: '' }, // comment preview / booking title
     read: { type: Boolean, default: false },
 

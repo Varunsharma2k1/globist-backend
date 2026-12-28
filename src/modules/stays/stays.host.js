@@ -5,6 +5,7 @@
  * in the request, so one host can never touch another's property.
  */
 const mongoose = require('mongoose');
+const env = require('../../config/env');
 const { HttpError } = require('../../shared/http');
 const Agency = require('../trips/agency.model');
 const notifications = require('../notifications/notifications.service');
@@ -95,9 +96,10 @@ async function update(user, stayId, fields, status) {
 }
 
 const SCOPES = {
-  upcoming: () => ({ status: 'confirmed', checkOut: { $gt: stock.todayIST() } }),
-  past: () => ({ status: { $ne: 'cancelled' }, checkOut: { $lte: stock.todayIST() } }),
-  cancelled: () => ({ status: 'cancelled' }),
+  // WhatsApp requests and disputes count as upcoming; expired ones sit with cancelled.
+  upcoming: () => ({ status: { $in: ['requested', 'confirmed', 'disputed'] }, checkOut: { $gt: stock.todayIST() } }),
+  past: () => ({ status: { $nin: ['cancelled', 'expired', 'requested'] }, checkOut: { $lte: stock.todayIST() } }),
+  cancelled: () => ({ status: { $in: ['cancelled', 'expired'] } }),
 };
 
 async function bookings(user, { scope = 'upcoming', stayId } = {}) {
@@ -105,13 +107,14 @@ async function bookings(user, { scope = 'upcoming', stayId } = {}) {
   const filter = { agency: agency._id, ...(SCOPES[scope] || SCOPES.upcoming)() };
   if (stayId && mongoose.isValidObjectId(stayId)) filter.stay = stayId;
   // Guest's name and photo only; contact details stay private.
-  return StayBooking.find(filter)
+  const rows = await StayBooking.find(filter)
     .select('-clientKey -phone')
     .populate('user', 'name avatar username')
     .populate('stay', 'name')
     .sort({ checkIn: scope === 'upcoming' ? 1 : -1 })
     .limit(200)
     .lean();
+  return rows.map(require('./stays.requests').publicView); // never the screenshot key
 }
 
 /** Host calls off an upcoming booking: the guest always gets everything back, the beds go back on sale. */
@@ -119,17 +122,26 @@ async function cancel(user, bookingId) {
   if (!mongoose.isValidObjectId(bookingId)) throw new HttpError(404, 'Booking not found');
   const agency = await myBusiness(user);
   const today = stock.todayIST();
-  const found = await StayBooking.findOne({ _id: bookingId, agency: agency._id }).select('totalAmount checkIn').lean();
+  const found = await StayBooking.findOne({ _id: bookingId, agency: agency._id })
+    .select('totalAmount checkIn status payment')
+    .lean();
   if (!found) throw new HttpError(404, 'Booking not found');
-  const q = refunds.quote(found, { today, by: 'host' });
+  // WhatsApp bookings: the host paid nothing through us, so they refund the guest directly.
+  const direct = env.booking.mode === 'whatsapp' && found.payment?.provider === 'none' && found.status !== 'pending';
+  const q = direct ? { amount: 0 } : refunds.quote(found, { today, by: 'host' });
   const b = await StayBooking.findOneAndUpdate(
-    { _id: bookingId, agency: agency._id, status: 'confirmed', checkIn: { $gt: today } },
+    {
+      _id: bookingId,
+      agency: agency._id,
+      status: { $in: direct ? ['requested', 'confirmed'] : ['confirmed'] },
+      checkIn: { $gt: today },
+    },
     {
       $set: {
         status: 'cancelled',
         cancelledBy: 'host',
         cancelledAt: new Date(),
-        refund: refunds.refundRecord(q),
+        refund: direct ? { status: 'none' } : refunds.refundRecord(q),
       },
     },
     { new: true }

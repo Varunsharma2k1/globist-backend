@@ -6,12 +6,13 @@
  * user's devices get events.
  *
  * Client -> server (all take an ack callback `(res) => {}`):
- *   message:send      { conversationId, text, clientId } -> { ok, message } | { ok:false, error }
+ *   message:send      { conversationId, text, clientId, replyTo? } -> { ok, message } | { ok:false, error }
  *   conversation:read { conversationId }
  *   typing            { conversationId, isTyping }
  * Server -> client:
  *   message:new       { message, conversation }
  *   conversation:read { conversationId, userId, at }
+ *   message:reaction  { conversationId, messageId, reactions }
  *   typing            { conversationId, userId, isTyping }
  *   presence          { userId, online }  (only to people you have a 1:1 chat with)
  *   plan:updated      { planId, reason } (after plan:subscribe { planId })
@@ -84,7 +85,7 @@ function attachSocket(httpServer, { origins }) {
 
     socket.on(
       'message:send',
-      handler(async ({ conversationId, text, clientId, reelId, tripId, stayId, image }) => {
+      handler(async ({ conversationId, text, clientId, reelId, tripId, stayId, image, replyTo }) => {
         await chat.checkSendRate(userId);
         const { message } = await chat.sendMessage(conversationId, userId, {
           text,
@@ -93,6 +94,7 @@ function attachSocket(httpServer, { origins }) {
           tripId,
           stayId,
           image,
+          replyTo,
         });
         return { message };
       })

@@ -12,6 +12,18 @@ const same = (a, b) => String(a) === String(b);
 const isMember = (plan, userId) => plan.members.some((m) => same(m.user, userId));
 const isOwner = (plan, userId) => same(plan.owner, userId);
 
+/** 'owner' | 'admin' | 'member' | null (not in the group). */
+function roleOf(plan, userId) {
+  const m = plan.members.find((x) => same(x.user, userId));
+  if (!m) return null;
+  if (isOwner(plan, userId)) return 'owner';
+  return m.role === 'admin' ? 'admin' : 'member';
+}
+const isAdmin = (plan, userId) => ['owner', 'admin'].includes(roleOf(plan, userId));
+
+/** Members may do it when the setting is 'all'; otherwise admins only. */
+const allowed = (plan, userId, setting) => isAdmin(plan, userId) || (plan.settings?.[setting] || 'all') === 'all';
+
 /** The plan if `userId` belongs to it (archived plans are gone for everyone). */
 async function planFor(planId, userId, { lean = false } = {}) {
   if (!isId(planId)) throw new HttpError(404, 'Plan not found');
@@ -24,6 +36,13 @@ async function planFor(planId, userId, { lean = false } = {}) {
 async function ownedPlan(planId, userId) {
   const plan = await planFor(planId, userId);
   if (!isOwner(plan, userId)) throw new HttpError(403, 'Only the plan owner can do that');
+  return plan;
+}
+
+/** The plan, if `userId` is one of its admins (the owner counts). */
+async function adminPlan(planId, userId) {
+  const plan = await planFor(planId, userId);
+  if (!isAdmin(plan, userId)) throw new HttpError(403, 'Only group admins can do that');
   return plan;
 }
 
@@ -58,4 +77,29 @@ function cleanRegion(r) {
   return key && name ? { key, name } : undefined;
 }
 
-module.exports = { isId, same, isMember, isOwner, planFor, ownedPlan, cleanTitle, cleanPrefs, cleanRegion };
+function cleanDescription(v) {
+  if (typeof v !== 'string') throw new HttpError(400, 'Description must be text');
+  const t = v
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (t.length > 300) throw new HttpError(400, 'Description must be under 300 characters');
+  return t;
+}
+
+module.exports = {
+  isId,
+  same,
+  isMember,
+  isOwner,
+  roleOf,
+  isAdmin,
+  allowed,
+  planFor,
+  ownedPlan,
+  adminPlan,
+  cleanTitle,
+  cleanDescription,
+  cleanPrefs,
+  cleanRegion,
+};

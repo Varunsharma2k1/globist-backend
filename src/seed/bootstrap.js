@@ -25,7 +25,7 @@ async function bootstrapData() {
   // Curated Region Hub content, every environment (after the seed, so it can
   // backfill the seeded regions and tapes).
   await ensureHubContent();
-  // Starter facts + questions (insert-only: admin edits are never overwritten).
+  // Starter facts (insert-only: admin edits are never overwritten).
   await ensureDailyContent();
   // Communities' first posts, every environment (insert-only: votes,
   // comments and moderation on them are never overwritten).

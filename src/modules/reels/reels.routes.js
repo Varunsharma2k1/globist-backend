@@ -2,7 +2,15 @@ const express = require('express');
 const env = require('../../config/env');
 const router = express.Router();
 const Reel = require('./reel.model');
-const { resolveAffiliation, agencyReels, stayReels, tapeStats, userReels, trendingReels } = require('./reels.service');
+const {
+  resolveAffiliation,
+  afterTagged,
+  agencyReels,
+  stayReels,
+  tapeStats,
+  userReels,
+  trendingReels,
+} = require('./reels.service');
 const feed = require('../feed/feed.service');
 const places = require('../places/places.service');
 const engagement = require('./engagement.service');
@@ -110,6 +118,7 @@ router.post('/', auth, async (req, res, next) => {
     });
 
     await reel.save();
+    await afterTagged(reel); // tagged to a trip: slot noted + pending points
     places.warm(reel.location); // map pin for this location (background)
     await feed.onReelReady(reel); // playable straight away: into the feed now
 

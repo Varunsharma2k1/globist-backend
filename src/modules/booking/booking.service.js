@@ -17,8 +17,11 @@ async function completeFinishedTrips(now = new Date()) {
 
 /** True once the trip is over and it wasn't cancelled: the only time a tape can be tagged. */
 function tripFinished(booking, now = Date.now()) {
-  if (!booking || ['cancelled', 'pending'].includes(booking.status)) return false;
-  return booking.status === 'completed' || Boolean(booking.checkOut && new Date(booking.checkOut).getTime() <= now);
+  // Allow-list: only a paid-for trip that really ended counts. Requested,
+  // expired, disputed, pending and cancelled bookings never do.
+  if (!booking) return false;
+  if (booking.status === 'completed') return true;
+  return booking.status === 'confirmed' && Boolean(booking.checkOut && new Date(booking.checkOut).getTime() <= now);
 }
 
 /**
@@ -57,6 +60,8 @@ async function undoRewards(booking, { wasConfirmed = true } = {}) {
   if (wasConfirmed) {
     await User.updateOne({ _id: booking.user, 'stats.trips': { $gt: 0 } }, { $inc: { 'stats.trips': -1 } });
   }
+  // Points tied to this booking that haven't unlocked never will.
+  await require('../points/points.service').voidForBooking(booking._id);
 }
 
 module.exports = { completeFinishedTrips, tripFinished, refreshNextDepartures, undoRewards };

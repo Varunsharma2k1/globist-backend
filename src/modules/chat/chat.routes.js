@@ -6,6 +6,8 @@ const share = require('./share.service');
 const rateLimit = require('../../shared/middleware/rateLimit');
 
 const limitShare = rateLimit({ name: 'item-share', max: 20 });
+// Reactions: quick taps are fine, a script hammering them is not.
+const limitReact = rateLimit({ name: 'chat-react', max: 120, key: (req) => String(req.user._id) });
 
 router.use(auth);
 
@@ -95,6 +97,27 @@ router.delete(
   wrap(async (req, res) => {
     const forEveryone = req.query.for === 'everyone';
     res.json(await chat.deleteMessage(req.params.id, req.user._id, req.params.messageId, { forEveryone }));
+  })
+);
+
+// PATCH /api/chat/conversations/:id/messages/:messageId  { text }
+// Your own text message, within 15 minutes. Everyone gets message:edited.
+router.patch(
+  '/conversations/:id/messages/:messageId',
+  limitReact,
+  wrap(async (req, res) => {
+    res.json(await chat.editMessage(req.params.id, req.user._id, req.params.messageId, req.body?.text));
+  })
+);
+
+// PUT /api/chat/conversations/:id/messages/:messageId/reaction  { emoji } (null = remove)
+// → { messageId, reactions: [{ user, emoji }] }; everyone in the chat gets message:reaction.
+router.put(
+  '/conversations/:id/messages/:messageId/reaction',
+  limitReact,
+  wrap(async (req, res) => {
+    const emoji = req.body?.emoji ?? null;
+    res.json(await chat.reactToMessage(req.params.id, req.user._id, req.params.messageId, emoji));
   })
 );
 

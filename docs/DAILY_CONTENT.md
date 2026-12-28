@@ -1,12 +1,11 @@
-# Daily content: "Did you know?" facts and Question of the day
+# Daily content: "Did you know?" facts
 
-Code: `src/modules/daily/`. The app's Home reads two endpoints:
+Code: `src/modules/daily/`. The app's Explore tab reads:
 
 | Endpoint | What |
 | --- | --- |
 | `GET /api/facts/today` | `{ day, facts: [5 facts] }` |
-| `GET /api/questions/today` | today's question, live vote counts, your vote and streak (signed in) |
-| `POST /api/questions/:id/vote` `{ optionId }` | one vote per account; returns the same shape |
+| `GET /api/facts/item/:key` | `{ fact }` (opened from a shared link) |
 
 ## Where a day's content comes from
 
@@ -15,7 +14,7 @@ The day turns over at **6 AM India time**.
 1. **AI (automatic), one of two ways:**
    - **Claude plan (current setup).** A scheduled Claude task runs daily at about
      05:40 IST. It reads recent content (to avoid repeats), researches 5 sourced
-     facts and a question on the web, and starts the `Daily content` GitHub
+     facts on the web, and starts the `Daily content` GitHub
      Actions workflow with `action=publish`. The workflow holds `ADMIN_API_KEY`
      as a GitHub secret and calls `POST /api/daily/admin/publish`, so the key is
      never in the task. The set is stored for that day and shows from 6 AM.
@@ -25,11 +24,10 @@ The day turns over at **6 AM India time**.
 
    Either way every fact needs an https source, and anything that fails the
    checks in `ai/dailyParse.js` is dropped.
-2. **Pinned by you.** A fact or question with `day: "YYYY-MM-DD"` shows on that
-   day. Pinned facts come first; if a day has several questions, the newest
-   one wins.
-3. **Evergreen rotation.** Rows without a `day` (the 10 starter facts and 4
-   starter questions, plus anything you add without a day) rotate daily. This is
+2. **Pinned by you.** A fact with `day: "YYYY-MM-DD"` shows on that day,
+   before the rotation.
+3. **Evergreen rotation.** Rows without a `day` (the starter facts, plus
+   anything you add without a day) rotate daily. This is
    what shows if the AI job is off or fails.
 
 ## Adding or changing content (no app update, no redeploy)
@@ -54,24 +52,13 @@ curl -X POST $API/facts -H "X-Admin-Key: $KEY" -H 'content-type: application/jso
   "quick": [{"label": "Best time", "value": "May–Oct"}]
 }'
 
-# Add a question (2–4 options; ids are made from the names)
-curl -X POST $API/questions -H "X-Admin-Key: $KEY" -H 'content-type: application/json' -d '{
-  "key": "winter-weekend",
-  "question": "Best winter weekend from Delhi?",
-  "options": [
-    {"name": "Kasol", "where": "Kullu, HP", "regionKey": "himachal-pradesh", "imageKey": "kasol"},
-    {"name": "Nainital", "where": "Nainital, UK", "regionKey": "uttarakhand", "imageKey": "nainital"}
-  ]
-}'
-
 curl -X PATCH $API/facts/chitkul-last-village -H "X-Admin-Key: $KEY" -H 'content-type: application/json' -d '{"hook": "New hook"}'
 curl -X DELETE $API/facts/chitkul-last-village -H "X-Admin-Key: $KEY"   # switches it off
 curl "$API/facts?day=2026-12-15" -H "X-Admin-Key: $KEY"                 # list (also ?day=none, ?source=ai)
 
 # Store a day's set yourself (same shape and checks the scheduled task uses)
 curl -X POST $API/daily/admin/publish -H "X-Admin-Key: $KEY" -H 'content-type: application/json' -d '{
-  "day": "2026-12-16", "facts": [ ...5 facts as above, each with "sourceUrl"... ],
-  "question": {"question": "...?", "options": [ ...4 options... ]}
+  "day": "2026-12-16", "facts": [ ...5 facts as above, each with "sourceUrl"... ]
 }'
 curl $API/daily/admin/recent -H "X-Admin-Key: $KEY"   # recent titles, to avoid repeats
 

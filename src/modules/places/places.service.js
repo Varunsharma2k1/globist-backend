@@ -190,6 +190,14 @@ function resolve(location) {
   return job;
 }
 
+/** { lat, lng } of a place name, or null (same lookup order and caching as above). */
+async function coordsOf(location) {
+  const doc = await resolve(location);
+  if (!doc || doc.status !== 'ok') return null;
+  const hit = Number.isFinite(doc.lat) ? doc : await Place.findOne({ key: doc.key || keyOf(location) }).lean();
+  return hit && Number.isFinite(hit.lat) ? { lat: hit.lat, lng: hit.lng } : null;
+}
+
 /** Fire-and-forget: call after a tape is posted. */
 function warm(location) {
   if (keyOf(location)) resolve(location);
@@ -226,4 +234,4 @@ function livePlaces() {
   });
 }
 
-module.exports = { livePlaces, warm, resolve, stateName, _internal: { matchGazetteer, stateCode, keyOf } };
+module.exports = { livePlaces, warm, resolve, coordsOf, stateName, _internal: { matchGazetteer, stateCode, keyOf } };

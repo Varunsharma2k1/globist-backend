@@ -18,6 +18,13 @@
  *   POST  /bookings/:kind/:id/refunded { ref }  records a refund already sent by hand
  *   GET   /users /problems /enquiries /activity   (?page=&search=)
  *   PATCH /problems/:id { status }
+ *   GET   /disputes                        WhatsApp bookings an agency objected to (?page=&kind=trip|stay)
+ *   GET   /disputes/:id/proof              expiring link to the payment screenshot
+ *   POST  /disputes/:id/resolve { decision: confirm|cancel, note }
+ *   GET   /points/approvals                pending points with no check-in (?page=)
+ *   POST  /points/:id/approve { note }  /  POST /points/:id/void { reason }
+ *   POST  /points/adjust { userId, points, reason }
+ * Every change is written to the activity log.
  */
 const express = require('express');
 const rateLimit = require('../../shared/middleware/rateLimit');
@@ -26,6 +33,8 @@ const auth = require('./admin.auth');
 const businesses = require('./admin.businesses');
 const bookings = require('./admin.bookings');
 const reports = require('./admin.reports');
+const disputes = require('../booking/disputes.service');
+const pointsAdmin = require('../points/points.admin.service');
 
 const router = express.Router();
 const PAGE_SIZE = 25;
@@ -134,6 +143,72 @@ router.patch(
       targetId: report._id,
     });
     return report;
+  })
+);
+
+// WhatsApp bookings: disputes and points waiting for a check.
+const note = (req) => (typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 200) : '');
+const kindOf = (req) => (req.query.kind === 'stay' || req.body?.kind === 'stay' ? 'stay' : 'trip');
+router.get(
+  '/disputes',
+  list((p, req) => disputes.listDisputed(p, kindOf(req)))
+);
+router.get(
+  '/disputes/:id/proof',
+  send(async (req) => {
+    const out = await disputes.proofUrl(req.params.id, kindOf(req));
+    await auth.log(req.admin, 'Viewed a payment screenshot', { targetId: req.params.id });
+    return out;
+  })
+);
+router.post(
+  '/disputes/:id/resolve',
+  send(async (req) => {
+    const decision = String(req.body?.decision || '');
+    const booking = await disputes.resolveDispute(req.params.id, decision, kindOf(req));
+    await auth.log(
+      req.admin,
+      decision === 'confirm' ? 'Confirmed a disputed booking' : 'Cancelled a disputed booking',
+      {
+        target: booking.code || String(booking._id),
+        targetId: booking._id,
+        details: note(req),
+      }
+    );
+    return booking;
+  })
+);
+router.get('/points/approvals', list(pointsAdmin.listAwaitingApproval));
+router.post(
+  '/points/adjust',
+  send(async (req) => {
+    const e = await pointsAdmin.adjust(req.body?.userId, req.body?.points, req.body?.reason);
+    await auth.log(req.admin, 'Adjusted points', { targetId: e.user, details: `${e.points} pts · ${e.reason}` });
+    return e;
+  })
+);
+router.post(
+  '/points/:id/approve',
+  send(async (req) => {
+    const e = await pointsAdmin.approve(req.params.id);
+    await auth.log(req.admin, 'Approved points', {
+      target: e.user?.name || 'User',
+      targetId: e._id,
+      details: [`${e.points} pts`, note(req)].filter(Boolean).join(' · '),
+    });
+    return e;
+  })
+);
+router.post(
+  '/points/:id/void',
+  send(async (req) => {
+    const e = await pointsAdmin.voidEntry(req.params.id, req.body?.reason);
+    await auth.log(req.admin, 'Voided points', {
+      target: e.user?.name || 'User',
+      targetId: e._id,
+      details: `${e.points} pts · ${e.reason}`,
+    });
+    return e;
   })
 );
 
