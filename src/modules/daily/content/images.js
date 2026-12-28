@@ -1,5 +1,5 @@
 /**
- * Photos bundled inside the app. A fact or question option can point at one
+ * Photos bundled inside the app. A fact can point at one
  * with `imageKey` instead of giving an imageUrl; the AI job picks the closest
  * match from this list. Adding a photo here also needs it added to the app.
  */

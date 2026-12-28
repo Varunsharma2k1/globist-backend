@@ -163,6 +163,8 @@ function serializeConversation(conv, viewerId, owned) {
       lastMessage: conv.lastMessage?.createdAt ? conv.lastMessage : null,
       unread: conv.unread?.get(me) || 0,
       otherLastReadAt: null,
+      // When each other member last read the chat: "Seen by" and blue ticks.
+      readAt: Object.fromEntries([...(conv.lastReadAt?.entries?.() || [])].filter(([id]) => id !== me)),
       updatedAt: conv.updatedAt,
     };
   }
@@ -344,7 +346,7 @@ async function listMessages(conversationId, userId, { before, limit } = {}) {
  *   { tripId | stayId, text? } → shares a trip / a stay the same way
  * Returns { message, duplicate }; the shared item comes back as its card.
  */
-async function sendMessage(conversationId, senderId, { text, clientId, reelId, tripId, stayId, image } = {}) {
+async function sendMessage(conversationId, senderId, { text, clientId, reelId, tripId, stayId, image, replyTo } = {}) {
   const body = typeof text === 'string' ? text.trim() : '';
   if (body.length > 4000) throw httpError(400, 'Message is too long');
 
@@ -382,6 +384,8 @@ async function sendMessage(conversationId, senderId, { text, clientId, reelId, t
   }
 
   const conv = await getConversationFor(conversationId, senderId);
+  // Groups set to "only admins can send messages".
+  if (conv.kind === 'group' && conv.plan) await assertCanSend(conv.plan, senderId);
   const cid = typeof clientId === 'string' && clientId ? clientId.slice(0, 64) : undefined;
   // Duplicates are returned as stored, with their tape card attached.
   const findDuplicate = async () => {
@@ -395,7 +399,11 @@ async function sendMessage(conversationId, senderId, { text, clientId, reelId, t
     if (existing) return { message: existing, duplicate: true };
   }
 
-  // 3. Save it.
+  // 3. A reply: quote the message it answers (same chat, not deleted). A
+  //    quote that can't be found is dropped; the message still sends.
+  const reply = await replySnapshot(conv._id, replyTo);
+
+  // 4. Save it.
   let message;
   try {
     message = (
@@ -405,6 +413,7 @@ async function sendMessage(conversationId, senderId, { text, clientId, reelId, t
         kind,
         text: body,
         ...(kind !== 'text' ? { [kind]: itemId } : {}),
+        ...(reply ? { reply } : {}),
         clientId: cid,
       })
     ).toObject();
@@ -416,7 +425,7 @@ async function sendMessage(conversationId, senderId, { text, clientId, reelId, t
   if (kind === 'image') message.image = await photoView(message.image);
   else if (kind !== 'text') message[kind] = card;
 
-  // 4. Update the inbox row, then tell everyone in the chat (socket + push).
+  // 5. Update the inbox row, then tell everyone in the chat (socket + push).
   const preview = previewText(kind, body);
 
   const inc = {};
@@ -493,13 +502,24 @@ async function deleteMessage(conversationId, userId, messageId, { forEveryone = 
     return { messageId: ids.messageId, forEveryone: false };
   }
 
-  if (String(msg.sender) !== String(userId)) {
+  if (msg.kind === 'system') throw httpError(400, 'Group notices can only be deleted for you');
+  const own = String(msg.sender) === String(userId);
+  const byAdmin = !own && conv.kind === 'group' && conv.plan && (await isGroupAdmin(conv.plan, userId));
+  if (!own && !byAdmin) {
     throw httpError(403, 'You can only delete your own messages for everyone');
   }
   if (!msg.deletedAt) {
     await Message.updateOne(
       { _id: msg._id },
-      { $set: { deletedAt: new Date(), kind: 'text', text: '' }, $unset: { reel: 1, trip: 1, stay: 1, image: 1 } }
+      {
+        $set: { deletedAt: new Date(), kind: 'text', text: '', ...(byAdmin ? { deletedBy: userId } : {}) },
+        $unset: { reel: 1, trip: 1, stay: 1, image: 1, reactions: 1, reply: 1 },
+      }
+    );
+    // Replies quoting it lose the quote's words too: deleted means gone.
+    await Message.updateMany(
+      { conversation: conv._id, 'reply.message': msg._id },
+      { $set: { 'reply.text': '', 'reply.deleted': true } }
     );
     // A deleted photo is gone for real, not just hidden.
     if (msg.image?.key) {
@@ -519,11 +539,156 @@ async function deleteMessage(conversationId, userId, messageId, { forEveryone = 
       emitToUser(p._id, 'message:deleted', {
         ...ids,
         forEveryone: true,
+        ...(byAdmin ? { deletedBy: String(userId) } : {}),
         ...(wasLast ? { lastMessageText: DELETED_TEXT } : {}),
       });
     }
   }
   return { messageId: ids.messageId, forEveryone: true };
+}
+
+// ── Group admin rules (the plan owns them; loaded lazily: plans requires chat) ──
+const groupPlan = (planId) =>
+  require('../plans/plan.models').Plan.findById(planId).select('owner members settings').lean();
+
+async function isGroupAdmin(planId, userId) {
+  const plan = await groupPlan(planId);
+  return Boolean(plan) && require('../plans/plans.access').isAdmin(plan, userId);
+}
+
+/** Throws when the group is set to "only admins can send" and I'm not one. */
+async function assertCanSend(planId, userId) {
+  const plan = await groupPlan(planId);
+  if (!plan || plan.settings?.sendMessages !== 'admins') return;
+  if (!require('../plans/plans.access').isAdmin(plan, userId)) {
+    throw httpError(403, 'Only admins can send messages');
+  }
+}
+
+/**
+ * A notice in a plan's group chat ("Riya made Aman an admin"): saved like a
+ * message (kind 'system', sender = who did it), shown to everyone live. It
+ * moves the chat up but adds no unread count and sends no push.
+ */
+async function postSystem(planId, actorId, text) {
+  const conv = await Conversation.findOne({ pairKey: `plan:${planId}` });
+  if (!conv) return null;
+  const body = String(text).slice(0, 300);
+  const message = (
+    await Message.create({ conversation: conv._id, sender: actorId, kind: 'system', text: body })
+  ).toObject();
+  const updated = await Conversation.findByIdAndUpdate(
+    conv._id,
+    { $set: { lastMessage: { text: body, sender: actorId, createdAt: message.createdAt } } },
+    { returnDocument: 'after' }
+  ).populate('participants', USER_FIELDS);
+  const owned = new Map();
+  for (const p of updated.participants) {
+    emitToUser(p._id, 'message:new', { message, conversation: serializeConversation(updated, p._id, owned) });
+  }
+  return message;
+}
+
+/** Same, never failing the action that triggered it. */
+const postSystemSafe = (planId, actorId, text) =>
+  postSystem(planId, actorId, text).catch((err) => logger.warn('[chat] notice not posted', { err: err.message }));
+
+/** The quote a reply carries, or null when there's nothing (valid) to quote. */
+async function replySnapshot(conversationId, replyTo) {
+  if (!replyTo || !isId(replyTo)) return null;
+  const quoted = await Message.findOne({
+    _id: replyTo,
+    conversation: conversationId,
+    deletedAt: null,
+    kind: { $ne: 'system' },
+  })
+    .select('sender kind text')
+    .lean();
+  if (!quoted) return null;
+  return {
+    message: quoted._id,
+    sender: quoted.sender,
+    kind: quoted.kind,
+    text: previewText(quoted.kind, quoted.text).slice(0, 140),
+  };
+}
+
+const EDIT_WINDOW_MS = 15 * 60 * 1000;
+
+/**
+ * Changes the words of my own text message, within 15 minutes of sending
+ * it (like other chat apps). Quotes of it follow; everyone sees "edited".
+ * → { messageId, text, editedAt }
+ */
+async function editMessage(conversationId, userId, messageId, text) {
+  const conv = await getConversationFor(conversationId, userId);
+  const body = typeof text === 'string' ? text.trim() : '';
+  if (!body) throw httpError(400, 'Message text is required');
+  if (body.length > 4000) throw httpError(400, 'Message is too long');
+  if (!isId(messageId)) throw httpError(404, 'Message not found');
+  const msg = await Message.findOne({ _id: messageId, conversation: conv._id, deletedAt: null }).lean();
+  if (!msg) throw httpError(404, 'Message not found');
+  if (String(msg.sender) !== String(userId)) throw httpError(403, 'You can only edit your own messages');
+  if (msg.kind !== 'text') throw httpError(400, 'Only text messages can be edited');
+  if (Date.now() - new Date(msg.createdAt).getTime() > EDIT_WINDOW_MS) {
+    throw httpError(400, 'Messages can be edited for 15 minutes after sending');
+  }
+  const editedAt = new Date();
+  await Message.updateOne({ _id: msg._id }, { $set: { text: body, editedAt } });
+  await Message.updateMany(
+    { conversation: conv._id, 'reply.message': msg._id },
+    { $set: { 'reply.text': body.slice(0, 140) } }
+  );
+  const wasLast =
+    conv.lastMessage?.createdAt &&
+    new Date(conv.lastMessage.createdAt).getTime() === new Date(msg.createdAt).getTime() &&
+    String(conv.lastMessage.sender) === String(msg.sender);
+  if (wasLast) await Conversation.updateOne({ _id: conv._id }, { $set: { 'lastMessage.text': body } });
+  const payload = {
+    conversationId: String(conv._id),
+    messageId: String(msg._id),
+    text: body,
+    editedAt,
+    ...(wasLast ? { lastMessageText: body } : {}),
+  };
+  for (const p of conv.participants) emitToUser(p._id || p, 'message:edited', payload);
+  return { messageId: payload.messageId, text: body, editedAt };
+}
+
+/** The emoji people can react with. One per person per message. */
+const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👍'];
+
+/**
+ * Sets (or with `emoji` null, removes) my reaction to a message, then tells
+ * everyone in the chat. Not on a deleted message, or one hidden for me.
+ * → { messageId, reactions: [{ user, emoji }] }
+ */
+async function reactToMessage(conversationId, userId, messageId, emoji) {
+  const conv = await getConversationFor(conversationId, userId);
+  if (emoji !== null && !REACTIONS.includes(emoji)) throw httpError(400, 'Pick one of the reactions');
+  if (!isId(messageId)) throw httpError(404, 'Message not found');
+  const filter = {
+    _id: messageId,
+    conversation: conv._id,
+    deletedAt: null,
+    kind: { $ne: 'system' },
+    hiddenFor: { $ne: userId },
+  };
+  if (!(await Message.exists(filter))) throw httpError(404, 'Message not found');
+  // Swap mine in one write: keep everyone else's, then add mine (if any).
+  const me = new mongoose.Types.ObjectId(String(userId));
+  const others = { $filter: { input: { $ifNull: ['$reactions', []] }, cond: { $ne: ['$$this.user', me] } } };
+  const mine = emoji ? [{ user: me, emoji }] : [];
+  const updated = await Message.findOneAndUpdate(filter, [{ $set: { reactions: { $concatArrays: [others, mine] } } }], {
+    returnDocument: 'after',
+    updatePipeline: true,
+    projection: { reactions: 1 },
+  }).lean();
+  if (!updated) throw httpError(404, 'Message not found');
+  const reactions = (updated.reactions || []).map((r) => ({ user: String(r.user), emoji: r.emoji }));
+  const payload = { conversationId: String(conv._id), messageId: String(updated._id), reactions };
+  for (const p of conv.participants) emitToUser(p._id || p, 'message:reaction', payload);
+  return { messageId: payload.messageId, reactions };
 }
 
 async function markRead(conversationId, userId) {
@@ -581,6 +746,11 @@ const leaveRoom = (userId, room) => {
 };
 
 module.exports = {
+  REACTIONS,
+  reactToMessage,
+  postSystem,
+  postSystemSafe,
+  editMessage,
   deleteMessage,
   ensureGroupConversation,
   setGroupMembers,

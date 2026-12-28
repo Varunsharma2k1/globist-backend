@@ -46,10 +46,17 @@ webhookRouter.post(
 
 const router = express.Router();
 
+// WhatsApp booking mode: travellers pay the agency directly, never in the app.
+const inAppPaymentsOnly = (req, res, next) =>
+  env.booking.mode === 'razorpay'
+    ? next()
+    : next(new HttpError(409, 'Payments happen with the agency directly', 'NO_IN_APP_PAYMENTS'));
+
 // POST /api/payments/verify — Checkout success callback from the app.
 router.post(
   '/verify',
   auth,
+  inAppPaymentsOnly,
   asyncHandler(async (req, res) => {
     const { orderId, paymentId, signature } = req.body || {};
     if (!razorpay.verifyCheckout({ orderId, paymentId, signature }))
@@ -72,6 +79,7 @@ router.get('/config', (req, res) => {
     gateway: env.features.razorpay ? 'razorpay' : 'mock',
     keyId: razorpay.publicKeyId(),
     currency: 'INR',
+    bookingMode: env.booking.mode, // 'whatsapp' | 'razorpay'
     stays: { online: stayPayments.online(), holdMinutes: env.payments.holdMinutes },
   });
 });
@@ -82,6 +90,7 @@ router.get('/config', (req, res) => {
 router.post(
   '/mock/confirm',
   auth,
+  inAppPaymentsOnly,
   asyncHandler(async (req, res) => {
     if (env.features.razorpay || (env.isProd && !env.isStaging)) throw new HttpError(404, 'Not found');
     if (req.body?.kind === 'stay') {

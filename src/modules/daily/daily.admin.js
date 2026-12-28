@@ -1,9 +1,9 @@
 /**
- * Admin edits for facts and questions (X-Admin-Key). Only known fields are
+ * Admin edits for facts (X-Admin-Key). Only known fields are
  * taken from the body; rows are matched by their `key`.
  */
 const { HttpError } = require('../../shared/http');
-const { Fact, Question } = require('./daily.models');
+const { Fact } = require('./daily.models');
 const { isDay } = require('./day');
 const { slug } = require('./ai/dailyParse');
 
@@ -54,27 +54,6 @@ function factFields(body) {
   return out;
 }
 
-function questionFields(body) {
-  const out = common(body);
-  const q = str(body.question, 120);
-  if (q !== undefined) out.question = q;
-  if (Array.isArray(body.options)) {
-    out.options = body.options.slice(0, 4).map((o) => {
-      const name = str(o?.name, 40);
-      if (!name) throw new HttpError(400, 'every option needs a name');
-      return {
-        id: str(o.id, 40) || slug(name),
-        name,
-        where: str(o.where, 40) || '',
-        regionKey: str(o.regionKey, 60) || '',
-        imageUrl: str(o.imageUrl, 500) || '',
-        imageKey: str(o.imageKey, 60) || '',
-      };
-    });
-  }
-  return out;
-}
-
 const listFilter = (query) => {
   const f = {};
   if (query.day === 'none') f.day = null;
@@ -101,7 +80,7 @@ const makeCrud = (Model, fields, keyFrom) => ({
     return doc;
   },
   async remove(key) {
-    // Switched off rather than deleted, so votes and history stay intact.
+    // Switched off rather than deleted, so history stays intact.
     const doc = await Model.findOneAndUpdate({ key }, { $set: { active: false } }, { new: true }).lean();
     if (!doc) throw new HttpError(404, 'Not found');
     return doc;
@@ -110,5 +89,4 @@ const makeCrud = (Model, fields, keyFrom) => ({
 
 module.exports = {
   facts: makeCrud(Fact, factFields, (d) => d.title),
-  questions: makeCrud(Question, questionFields, (d) => d.question),
 };

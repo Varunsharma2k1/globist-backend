@@ -10,8 +10,10 @@ process.env.ANTHROPIC_API_KEY = 'test-key'; // turns the job on; the client is s
 const newsClient = require('../src/modules/regionHub/hubNews/newsClient');
 let calls = 0;
 let answer = null;
-newsClient.askClaude = async ({ prompt }) => {
+let lastPrompt = '';
+newsClient.askClaude = async ({ prompt, system }) => {
   calls += 1;
+  lastPrompt = `${system}\n${prompt}`;
   assert.match(prompt, /Do not repeat these recent facts/);
   return { text: JSON.stringify(answer), urls: new Set(['https://src.example/a']), usage: {} };
 };
@@ -40,14 +42,8 @@ const fact = (place) => ({
   sourceUrl: 'https://src.example/a',
 });
 
-test('writes five facts and a question for today, once', async () => {
-  answer = {
-    facts: ['Manali', 'Sethan', 'Jibhi', 'Narkanda', 'Kufri'].map(fact),
-    question: {
-      question: 'Where would you spend New Year?',
-      options: ['Manali', 'Kasol', 'Tosh', 'Shimla'].map((name) => ({ name, regionKey: 'himachal-pradesh' })),
-    },
-  };
+test('writes five facts for today, once', async () => {
+  answer = { facts: ['Manali', 'Sethan', 'Jibhi', 'Narkanda', 'Kufri'].map(fact) };
   assert.equal(await job.ensureToday(), 'generated');
   assert.equal(calls, 1);
   assert.equal(await job.ensureToday(), 'done');
@@ -58,20 +54,17 @@ test('writes five facts and a question for today, once', async () => {
     facts.map((f) => f.place),
     ['Manali', 'Sethan', 'Jibhi', 'Narkanda', 'Kufri']
   );
-  const q = await service.todaysQuestion(null);
-  assert.equal(q.question, 'Where would you spend New Year?');
-  assert.equal(q.day, contentDay());
+  assert.equal((await service.todaysFacts()).day, contentDay());
+  assert.doesNotMatch(lastPrompt, /question/i, 'the prompt no longer asks for a question');
 });
 
 test('force regenerates; a bad answer keeps the rotation and retries later', async () => {
-  answer = { facts: ['Chitkul', 'Rakchham', 'Sangla'].map(fact), question: null };
-  assert.equal(await job.ensureToday({ force: true }), 'partial');
+  answer = { facts: ['Chitkul', 'Rakchham', 'Sangla'].map(fact) };
+  assert.equal(await job.ensureToday({ force: true }), 'generated');
   assert.equal((await service.todaysFacts()).facts[0].place, 'Chitkul');
-  // No AI question now, so the evergreen rotation's question is back.
-  assert.notEqual((await service.todaysQuestion(null)).question, 'Where would you spend New Year?');
 
   answer = { facts: [fact('Only one')] };
-  assert.equal(await job.ensureToday({ force: true }), 'partial');
+  assert.equal(await job.ensureToday({ force: true }), 'failed');
   const { facts } = await service.todaysFacts();
   assert.equal(facts.length, 5);
   assert.ok(

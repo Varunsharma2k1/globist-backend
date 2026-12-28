@@ -4,6 +4,7 @@ const assert = require('node:assert');
 
 process.env.SEED_ON_EMPTY = 'false';
 process.env.MONGO_URI = '';
+process.env.BOOKING_MODE = 'razorpay'; // the in-app flow; WhatsApp mode: bookingRequests.test.js
 process.env.REDIS_URL = '';
 process.env.RATE_LIMIT_AUTH_MAX = '1000';
 process.env.RATE_LIMIT_MAX = '100000'; // this file sends far more than 300 requests a minute

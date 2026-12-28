@@ -88,7 +88,34 @@ const bookingSchema = new Schema(
     tapeUsedAt: Date,
     // pending = beds held until paid online (only when online payment is on; expires at holdExpiresAt).
     // Becomes 'completed' automatically on the checkout day (maintenance job); unlocks "post a tape".
-    status: { type: String, enum: ['pending', 'confirmed', 'cancelled', 'completed'], default: 'confirmed' },
+    // WhatsApp mode (BOOKING_MODE=whatsapp), same as trips: requested -> ("I've paid")
+    // confirmed -> completed; requested -> expired (hold ran out) | cancelled;
+    // confirmed -> disputed (host objects) -> admin decides.
+    status: {
+      type: String,
+      enum: ['requested', 'pending', 'confirmed', 'cancelled', 'completed', 'expired', 'disputed'],
+      default: 'confirmed',
+    },
+    code: String, // "Ref TT-7K2Q9M", quoted on WhatsApp
+    confirmedBy: { type: String, enum: ['traveller', 'host', 'admin', 'payment'] },
+    confirmedAt: Date,
+    // Optional payment screenshot: PRIVATE file, expiring links only (booker, host, admins).
+    paymentProof: { key: String, uploadedAt: Date },
+    dispute: {
+      reason: { type: String, enum: ['not_my_customer', 'not_paid', 'cancelled'] },
+      by: { type: Schema.Types.ObjectId, ref: 'User' },
+      at: Date,
+    },
+    // Check-in on arrival: who, when, passed, position rounded to ~1 km. Never a trail.
+    checkins: [
+      { _id: false, user: Schema.Types.ObjectId, at: Date, passed: Boolean, latRounded: Number, lngRounded: Number },
+    ],
+    // The one tagged tape: claimed atomically (two uploads can't both tag).
+    tapeClaimedAt: Date,
+    // Booked through someone's tape: points for them once the stay completes.
+    referredBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    referralStatus: { type: String, enum: ['pending', 'awarded', 'blocked'] },
+    sourceReel: { type: Schema.Types.ObjectId, ref: 'Reel' },
     holdExpiresAt: Date,
     // How it was paid (stays.payments.js). provider 'none' = nothing collected online.
     payment: {
@@ -101,7 +128,7 @@ const bookingSchema = new Schema(
       paidAt: Date,
     },
     // 'system' = an unpaid hold that expired or whose payment failed.
-    cancelledBy: { type: String, enum: ['traveller', 'host', 'system'] },
+    cancelledBy: { type: String, enum: ['traveller', 'host', 'system', 'admin'] },
     cancelledAt: Date,
     cancelReason: { type: String, maxlength: 40 },
     // Snapshot at booking time: a later change by the host never alters this deal.
@@ -128,6 +155,16 @@ bookingSchema.index({ 'refund.status': 1 }, { partialFilterExpression: { 'refund
 bookingSchema.index({ 'payment.orderId': 1 }, { partialFilterExpression: { 'payment.orderId': { $type: 'string' } } });
 bookingSchema.index({ 'refund.ref': 1 }, { partialFilterExpression: { 'refund.ref': { $type: 'string' } } });
 bookingSchema.index({ status: 1, holdExpiresAt: 1 }, { partialFilterExpression: { status: 'pending' } });
+bookingSchema.index({ code: 1 }, { unique: true, partialFilterExpression: { code: { $type: 'string' } } });
+// One open request per person per stay and check-in day.
+bookingSchema.index(
+  { user: 1, stay: 1, checkIn: 1 },
+  { name: 'one_open_request', unique: true, partialFilterExpression: { status: 'requested' } }
+);
+bookingSchema.index(
+  { status: 1, holdExpiresAt: 1 },
+  { name: 'request_expiry', partialFilterExpression: { status: 'requested' } }
+);
 bookingSchema.index(
   { user: 1, clientKey: 1 },
   { unique: true, partialFilterExpression: { clientKey: { $type: 'string' } } }

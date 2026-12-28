@@ -1,4 +1,4 @@
-// Question of the day + "Did you know?" facts. Run: npm test
+// "Did you know?" facts. Run: npm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 
@@ -14,15 +14,11 @@ const { connectDB, disconnectDB } = require('../src/infra/mongo');
 const { ensureDailyContent } = require('../src/modules/daily/daily.content');
 const { contentDay, previousDay } = require('../src/modules/daily/day');
 const { parseDaily } = require('../src/modules/daily/ai/dailyParse');
-const User = require('../src/modules/users/user.model');
-const { QuestionVote } = require('../src/modules/daily/daily.models');
 
 let server;
 let base;
 before(async () => {
   await connectDB();
-  // The "one vote per account" rule is a unique index: build it before the tests.
-  await QuestionVote.syncIndexes();
   await ensureDailyContent();
   await ensureDailyContent(); // idempotent
   server = app.listen(0);
@@ -46,15 +42,6 @@ const call = async (method, path, body, token, headers = {}) => {
   return { status: res.status, data: await res.json().catch(() => null) };
 };
 const ADMIN = { 'x-admin-key': process.env.ADMIN_API_KEY };
-let n = 0;
-const newUser = async () =>
-  (
-    await call('POST', '/auth/signup', {
-      name: `Q ${n}`,
-      email: `qd${Date.now()}${n++}@t.dev`,
-      password: 'daily-test-1',
-    })
-  ).data;
 
 test('content day turns over at 6 AM IST', () => {
   assert.equal(contentDay(new Date('2026-12-15T00:29:00Z')), '2026-12-14'); // 05:59 IST
@@ -101,82 +88,8 @@ test('a fact pinned to today shows first; admin routes need the key', async () =
   assert.notEqual((await call('GET', '/facts/today')).data.facts[0].id, 'pinned-test');
 });
 
-test('votes are stored once per account, counts are live, streak is on the account', async () => {
-  const a = await newUser();
-  const b = await newUser();
-  const guest = await call('GET', '/questions/today');
-  assert.equal(guest.status, 200);
-  assert.equal(guest.data.options.length, 4);
-  assert.equal(guest.data.streak, null);
-  const q = guest.data;
-  const [o1, o2] = q.options.map((o) => o.id);
-
-  assert.equal((await call('POST', `/questions/${q.id}/vote`, { optionId: o1 })).status, 401);
-  assert.equal((await call('POST', `/questions/${q.id}/vote`, { optionId: 'nope' }, a.token)).status, 400);
-
-  const v1 = await call('POST', `/questions/${q.id}/vote`, { optionId: o1 }, a.token);
-  assert.equal(v1.status, 200);
-  assert.equal(v1.data.myVote, o1);
-  assert.equal(v1.data.totalVotes, 1);
-  assert.deepEqual(v1.data.streak, { count: 1, votedToday: true });
-
-  const again = await call('POST', `/questions/${q.id}/vote`, { optionId: o2 }, a.token);
-  assert.equal(again.data.myVote, o1, 'first vote stands');
-  assert.equal(again.data.totalVotes, 1);
-  assert.equal(again.data.streak.count, 1);
-
-  const v2 = await call('POST', `/questions/${q.id}/vote`, { optionId: o2 }, b.token);
-  assert.equal(v2.data.totalVotes, 2);
-  assert.equal(v2.data.options.find((o) => o.id === o2).votes, 1);
-
-  const seen = await call('GET', '/questions/today', null, a.token);
-  assert.equal(seen.data.myVote, o1);
-  assert.equal(seen.data.totalVotes, 2);
-});
-
-test('a streak carries on from yesterday and resets after a gap', async () => {
-  const day = contentDay();
-  const q = (await call('GET', '/questions/today')).data;
-  const c = await newUser();
-  await User.updateOne({ email: c.user.email }, { $set: { qotdStreak: { count: 6, lastDay: previousDay(day) } } });
-  const r = await call('POST', `/questions/${q.id}/vote`, { optionId: q.options[0].id }, c.token);
-  assert.deepEqual(r.data.streak, { count: 7, votedToday: true });
-
-  const d = await newUser();
-  await User.updateOne(
-    { email: d.user.email },
-    { $set: { qotdStreak: { count: 9, lastDay: previousDay(previousDay(day)) } } }
-  );
-  assert.deepEqual((await call('GET', '/questions/today', null, d.token)).data.streak, { count: 0, votedToday: false });
-  const r2 = await call('POST', `/questions/${q.id}/vote`, { optionId: q.options[0].id }, d.token);
-  assert.equal(r2.data.streak.count, 1);
-});
-
-test('a question pinned to today replaces the rotation; old ids are closed', async () => {
-  const earlier = (await call('GET', '/questions/today')).data;
-  const made = await call(
-    'POST',
-    '/questions',
-    {
-      key: 'pinned-q',
-      question: 'Snow or sun?',
-      options: [{ name: 'Auli' }, { name: 'Rishikesh' }],
-      day: contentDay(),
-    },
-    null,
-    ADMIN
-  );
-  assert.equal(made.status, 201);
-  const now = (await call('GET', '/questions/today')).data;
-  assert.equal(now.question, 'Snow or sun?');
-  assert.deepEqual(
-    now.options.map((o) => o.id),
-    ['auli', 'rishikesh']
-  );
-  const u = await newUser();
-  const stale = await call('POST', `/questions/${earlier.id}/vote`, { optionId: earlier.options[0].id }, u.token);
-  assert.equal(stale.status, 409);
-  await call('DELETE', '/questions/pinned-q', null, null, ADMIN);
+test('the old Question of the day routes are gone', async () => {
+  assert.equal((await call('GET', '/questions/today')).status, 404);
 });
 
 test('admin refresh says the AI job is off without a key', async () => {
@@ -203,10 +116,6 @@ test('publish: a set written elsewhere replaces the day, with the same checks', 
   const body = {
     day,
     facts: [fact('Sethan'), fact('Jalori'), fact('Shoja'), fact('Bad', { sourceUrl: 'http://x' })],
-    question: {
-      question: 'Snow trek or cafe hop?',
-      options: ['Kasol', 'Tosh', 'Jibhi', 'Manali'].map((name) => ({ name, regionKey: 'himachal-pradesh' })),
-    },
   };
   assert.equal((await call('POST', '/daily/admin/publish', body)).status, 401);
   const r = await call('POST', '/daily/admin/publish', body, null, ADMIN);
@@ -215,7 +124,6 @@ test('publish: a set written elsewhere replaces the day, with the same checks', 
   assert.equal(r.data.factsRejected, 1);
   const shown = (await call('GET', '/facts/today')).data.facts.map((f) => f.place);
   assert.deepEqual(shown.slice(0, 3), ['Sethan', 'Jalori', 'Shoja']);
-  assert.equal((await call('GET', '/questions/today')).data.question, 'Snow trek or cafe hop?');
 
   // Re-publishing the same day replaces it (its own titles are not "repeats").
   const again = await call('POST', '/daily/admin/publish', body, null, ADMIN);
@@ -257,15 +165,6 @@ test('AI answers are validated: unsourced, unknown-region and repeated facts are
       good('Old', { title: 'Seen before' }),
       good('Auli'), // same place twice
     ],
-    question: {
-      question: 'Where for New Year',
-      options: [
-        { name: 'Kasol', regionKey: 'himachal-pradesh', imageKey: 'kasol' },
-        { name: 'Rishikesh', regionKey: 'uttarakhand' },
-        { name: 'Manali', regionKey: 'himachal-pradesh' },
-        { name: 'Tosh', regionKey: 'himachal-pradesh' },
-      ],
-    },
   };
   const out = parseDaily(`Here: ${JSON.stringify(answer)}`, {
     day: '2026-12-15',
@@ -280,9 +179,7 @@ test('AI answers are validated: unsourced, unknown-region and repeated facts are
   assert.ok(!/[<>]/.test(out.facts[0].hook));
   assert.equal(out.facts[1].imageKey, 'uttarakhand-ridges');
   assert.equal(out.facts[0].where, 'Uttarakhand');
-  assert.equal(out.question.question, 'Where for New Year?');
-  assert.equal(out.question.options.length, 4);
-  assert.equal(out.question.options[1].imageKey, 'uttarakhand-ridges');
+  assert.equal(out.question, undefined, 'no Question of the day any more');
 
   assert.equal(parseDaily('no json', { day: 'x', regions, searched: new Set(), avoid: new Set() }).facts.length, 0);
 });

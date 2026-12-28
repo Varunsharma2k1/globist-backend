@@ -22,7 +22,54 @@ const bookingSchema = new mongoose.Schema(
     tapeUsedAt: Date,
     paymentMethod: { type: String, enum: ['upi', 'card', 'netbanking'], default: 'upi' },
     referralPointsUsed: { type: Number, default: 0 },
-    status: { type: String, enum: ['pending', 'confirmed', 'completed', 'cancelled'], default: 'confirmed' },
+    // WhatsApp mode: requested -> (traveller: "I've paid") confirmed -> (trip ends) completed.
+    //   requested -> expired (hold ran out unpaid) | cancelled
+    //   confirmed -> disputed (agency: "not my customer") -> admin decides
+    // pending = in-app payment hold (razorpay mode only).
+    status: {
+      type: String,
+      enum: ['requested', 'pending', 'confirmed', 'completed', 'cancelled', 'expired', 'disputed'],
+      default: 'confirmed',
+    },
+    // Short code both sides quote on WhatsApp ("Ref TT-7K2Q9M").
+    code: { type: String },
+    confirmedBy: { type: String, enum: ['traveller', 'agency', 'admin', 'payment'] },
+    confirmedAt: { type: Date },
+    // Optional screenshot of the payment: a PRIVATE file (never public).
+    // Seen by the booker, that agency and admins, through expiring links only.
+    paymentProof: { key: { type: String }, uploadedAt: { type: Date } },
+    // Points for whoever's tape this was booked through: 'pending' until the
+    // trip completes, then 'awarded' (pending points) or 'blocked' (self-referral...).
+    referralStatus: { type: String, enum: ['pending', 'awarded', 'blocked'] },
+    // Trip-day check-ins (booker and each companion, once each). Only the
+    // result and a rounded position (2 decimals, ~1 km) are kept: never a trail.
+    checkins: [
+      {
+        _id: false,
+        user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        at: Date,
+        passed: Boolean,
+        latRounded: Number,
+        lngRounded: Number,
+      },
+    ],
+    // One verified tape per person on the booking (booker + each companion).
+    tapeSlots: [
+      {
+        _id: false,
+        user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        reel: { type: mongoose.Schema.Types.ObjectId, ref: 'Reel' },
+        usedAt: Date,
+      },
+    ],
+    // The agency objected ("not my customer"…): no points move until an admin decides.
+    dispute: {
+      reason: { type: String, enum: ['not_my_customer', 'not_paid', 'cancelled'] },
+      by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      at: { type: Date },
+    },
+    // The tape the traveller booked from (its creator is the referrer).
+    sourceReel: { type: mongoose.Schema.Types.ObjectId, ref: 'Reel' },
     referredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     // Booked from a community "Join my trip" post (its author is referredBy).
     communityPost: { type: mongoose.Schema.Types.ObjectId, ref: 'CommunityPost' },
@@ -39,7 +86,7 @@ const bookingSchema = new mongoose.Schema(
     // Seats taken on the trip's departure batch (given back on cancel).
     departureStart: { type: Date },
     seatsReserved: { type: Number, default: 0 },
-    cancelledBy: { type: String, enum: ['traveller', 'agency', 'system'] },
+    cancelledBy: { type: String, enum: ['traveller', 'agency', 'system', 'admin'] },
     cancelledAt: { type: Date }, // missing on bookings cancelled before this was recorded
     // When we asked the traveller to rate the trip (sent once, after it ends).
     rateNudgedAt: { type: Date },
@@ -64,6 +111,10 @@ bookingSchema.set('toJSON', {
   transform: (_doc, ret) => {
     if (ret.rewards) delete ret.rewards.referral;
     delete ret.passInvite;
+    // The file key stays on the server: the app only learns there is one.
+    ret.paymentProof = { attached: Boolean(ret.paymentProof?.key) };
+    // Who checked in, never where.
+    if (ret.checkins) ret.checkins = ret.checkins.map(({ user, at, passed }) => ({ user, at, passed }));
     return ret;
   },
 });
@@ -80,6 +131,19 @@ bookingSchema.index({ 'companions.user': 1, _id: -1 });
 bookingSchema.index(
   { 'passInvite.tokenHash': 1 },
   { unique: true, partialFilterExpression: { 'passInvite.tokenHash': { $type: 'string' } } }
+);
+
+// Booking codes are unique.
+bookingSchema.index({ code: 1 }, { unique: true, partialFilterExpression: { code: { $type: 'string' } } });
+// One open request per traveller per departure (a double tap or two phones can't make two).
+bookingSchema.index(
+  { user: 1, trip: 1, checkIn: 1 },
+  { unique: true, partialFilterExpression: { status: 'requested' }, name: 'one_open_request' }
+);
+// The expiry job: requests whose hold ran out.
+bookingSchema.index(
+  { status: 1, holdExpiresAt: 1 },
+  { partialFilterExpression: { status: 'requested' }, name: 'request_expiry' }
 );
 
 module.exports = mongoose.model('Booking', bookingSchema);

@@ -81,7 +81,8 @@ async function saveProfile(user, fields) {
   return agency;
 }
 
-const ACTIVE = ['pending', 'confirmed'];
+// Still going ahead (or might): WhatsApp requests and disputes included.
+const ACTIVE = ['requested', 'pending', 'confirmed', 'disputed'];
 
 async function dashboard(user) {
   const agency = await myAgency(user);
@@ -225,8 +226,10 @@ async function updateTrip(user, tripId, fields, status) {
 
 const BOOKING_SCOPES = {
   upcoming: () => ({ status: { $in: ACTIVE }, checkIn: { $gte: new Date() } }),
-  past: () => ({ $or: [{ status: 'completed' }, { checkIn: { $lt: new Date() }, status: { $ne: 'cancelled' } }] }),
-  cancelled: () => ({ status: 'cancelled' }),
+  past: () => ({
+    $or: [{ status: 'completed' }, { checkIn: { $lt: new Date() }, status: { $nin: ['cancelled', 'expired', 'requested'] } }],
+  }),
+  cancelled: () => ({ status: { $in: ['cancelled', 'expired'] } }),
   all: () => ({}),
 };
 
@@ -238,13 +241,17 @@ async function listBookings(user, { scope = 'upcoming', tripId } = {}) {
     filter.trip = tripId;
   }
   // Traveller name and photo only: no email or phone until there's a reason to share them.
-  return Booking.find(filter)
-    .select('user trip checkIn checkOut adults children totalAmount status createdAt paymentMethod')
+  const rows = await Booking.find(filter)
+    .select(
+      'user trip checkIn checkOut adults children totalAmount status createdAt paymentMethod code confirmedBy dispute holdExpiresAt paymentProof'
+    )
     .populate('user', 'name avatar username')
     .populate('trip', 'name duration')
     .sort(scope === 'upcoming' ? { checkIn: 1 } : { checkIn: -1 })
     .limit(200)
     .lean();
+  // The screenshot's storage key stays private: the app asks for a signed link.
+  return rows.map(({ paymentProof, ...b }) => ({ ...b, paymentProof: { attached: Boolean(paymentProof?.key) } }));
 }
 
 /**
@@ -258,6 +265,7 @@ async function cancelBooking(user, bookingId) {
   const booking = await Booking.findOne({ _id: bookingId, agency: agency._id }).populate('trip', 'name');
   if (!booking) throw new HttpError(404, 'Booking not found');
   if (booking.status === 'cancelled') throw new HttpError(400, 'Booking already cancelled');
+  if (booking.status === 'expired') throw new HttpError(409, 'This request already expired', 'REQUEST_EXPIRED');
   if (booking.status === 'completed' || booking.checkIn.getTime() <= Date.now()) {
     throw new HttpError(409, 'This trip has already started, so it can’t be cancelled.', 'TRIP_STARTED');
   }

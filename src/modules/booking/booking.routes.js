@@ -12,90 +12,32 @@ const mongoose = require('mongoose');
 const env = require('../../config/env');
 const payments = require('../payments/payments.service');
 const notifications = require('../notifications/notifications.service');
-const { isPublicTrip, isPublicAgency } = require('../trips/trips.service');
 const { quote } = require('./pricing');
 const { tapeReward, referralReward } = require('./rewards');
-const joinTrip = require('../communities/communities.joinTrip');
 const seats = require('./seats');
 const { undoRewards } = require('./booking.service');
 const { ticketFields } = require('./ticketFields');
 const { companionsOf } = require('./passes.service');
+const { bookingInput } = require('./bookingInput');
+
+// WhatsApp mode (launch): request → "I've paid" → confirmed. See requests.routes.js.
+router.use(require('./requests.routes'));
 
 const HOLD_SEC = 600; // HLD: seat hold SET NX EX 600
 
 // POST /api/bookings — Create a booking
 router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), async (req, res, next) => {
   try {
-    const {
-      tripId,
-      checkIn,
-      adults,
-      children,
-      paymentMethod,
-      referralPointsUsed,
-      referredBy,
-      pay,
-      occupancy,
-      communityPostId,
-    } = req.body;
+    const { checkIn, paymentMethod, referralPointsUsed, pay, occupancy } = req.body;
     // pay: true -> HLD flow (pending + Razorpay order, confirmed by webhook).
-    // Without it the legacy instant-confirm flow runs, so today's app keeps working.
+    // Without it the legacy instant-confirm flow runs. Razorpay mode only:
+    // in WhatsApp mode requests.routes.js answers POST / first.
     const payFlow = pay === true;
+    const input = await bookingInput(req.user, req.body);
+    const { trip, start, end, referrer, fromPost } = input;
+    const numAdults = input.adults;
+    const numChildren = input.children;
 
-    if (!mongoose.isValidObjectId(tripId)) {
-      return res.status(404).json({ message: 'This trip is not available for booking yet' });
-    }
-    const trip = await Trip.findById(tripId).populate('agency');
-    if (!trip || !trip.agency) {
-      return res.status(404).json({ message: 'Trip not found' });
-    }
-    if (!isPublicTrip(trip) || !isPublicAgency(trip.agency)) {
-      return res.status(409).json({ code: 'TRIP_NOT_BOOKABLE', message: 'This trip isn’t taking bookings right now' });
-    }
-    if (trip.agency.owner && String(trip.agency.owner) === String(req.user._id)) {
-      return res.status(400).json({ message: 'You can’t book your own trip' });
-    }
-
-    // Dates: the departure must be a real date; the return is computed from
-    // the trip's length (the client's value is ignored).
-    const start = new Date(checkIn);
-    if (Number.isNaN(start.getTime())) {
-      return res.status(400).json({ message: 'Pick a valid departure date' });
-    }
-    let end = new Date(start);
-    end.setDate(end.getDate() + Math.max(1, Number(trip.duration) || 1));
-    // Trips with set departure batches can only be booked on one of them.
-    if (trip.departures?.length) {
-      const day = start.toISOString().slice(0, 10);
-      const batch = trip.departures.find((b) => b.start.toISOString().slice(0, 10) === day);
-      if (!batch) return res.status(400).json({ message: 'Pick one of the trip’s departure dates' });
-      if (batch.status === 'sold_out' || batch.seatsLeft === 0) {
-        return res.status(409).json({ code: 'SOLD_OUT', message: 'This departure is sold out. Pick another date.' });
-      }
-      end = batch.end;
-    }
-
-    // Booked from a community "Join my trip" post for this trip and date: its
-    // author is the referrer (whatever the app sent), and the post counts the join.
-    const fromPost = communityPostId
-      ? await joinTrip.postForBooking(communityPostId, { tripId: trip._id, checkIn: start, userId: req.user._id })
-      : null;
-    const referrerId = fromPost ? fromPost.user : referredBy;
-    // A referral counts only if it names a real, different user.
-    const referrer =
-      referrerId && mongoose.isValidObjectId(referrerId) && String(referrerId) !== String(req.user._id)
-        ? await User.exists({ _id: referrerId })
-        : null;
-
-    // Trips priced by room sharing must name one of their options, so the
-    // traveller is never charged a different rate than the one they picked.
-    const offered = (trip.occupancyPricing || []).map((o) => o.occupancy);
-    if (offered.length && !offered.includes(occupancy)) {
-      return res.status(400).json({ code: 'PICK_OCCUPANCY', message: 'Pick a room sharing option for this trip' });
-    }
-
-    const numAdults = Math.min(Math.max(parseInt(adults, 10) || 1, 1), 20);
-    const numChildren = Math.min(Math.max(parseInt(children, 10) || 0, 0), 20);
     const price = quote(trip, {
       occupancy,
       adults: numAdults,
@@ -126,6 +68,7 @@ router.post('/', auth, rateLimit({ name: 'booking', max: 20 }), idempotency(), a
       holdExpiresAt: payFlow ? new Date(Date.now() + HOLD_SEC * 1000) : undefined,
       referredBy: referrer ? referrer._id : undefined,
       communityPost: fromPost ? fromPost._id : undefined,
+      sourceReel: input.sourceReel,
       rewards: {
         tape: tapeReward(price.baseAmount),
         referral: referrer ? referralReward(price.baseAmount) : 0,
@@ -212,7 +155,7 @@ router.post('/:id/demo-complete', auth, async (req, res, next) => {
     if (!env.demoTools) return res.status(404).json({ message: 'Not found' });
     const booking = await Booking.findOne({ _id: req.params.id, user: req.user._id });
     if (!booking) return res.status(404).json({ message: 'Booking not found' });
-    if (['cancelled', 'pending'].includes(booking.status)) {
+    if (!['confirmed', 'completed'].includes(booking.status)) {
       return res.status(409).json({ message: 'This booking can’t be completed' });
     }
     const day = 24 * 60 * 60 * 1000;
@@ -235,7 +178,8 @@ router.get('/', auth, async (req, res, next) => {
   try {
     const { status } = req.query;
     const filter = { user: req.user._id };
-    if (typeof status === 'string' && ['pending', 'confirmed', 'completed', 'cancelled'].includes(status)) {
+    const STATUSES = ['requested', 'pending', 'confirmed', 'completed', 'cancelled', 'expired', 'disputed'];
+    if (typeof status === 'string' && STATUSES.includes(status)) {
       filter.status = status;
     }
     const paged = req.query.limit !== undefined;
@@ -292,6 +236,9 @@ router.patch('/:id/cancel', auth, async (req, res, next) => {
     if (booking.status === 'cancelled') {
       return res.status(400).json({ message: 'Booking already cancelled' });
     }
+    if (booking.status === 'expired') {
+      return res.status(409).json({ code: 'REQUEST_EXPIRED', message: 'This request already expired' });
+    }
     // Once the trip has started it can't be cancelled in the app (protects
     // agencies and the tape rewards earned from finished trips).
     if (booking.status === 'completed' || (booking.checkIn && booking.checkIn.getTime() <= Date.now())) {
@@ -317,7 +264,7 @@ router.patch('/:id/cancel', auth, async (req, res, next) => {
     }
 
     // Tell the agency: those seats are free again.
-    const trip = await Trip.findById(booking.trip).select('name agency').populate('agency', 'owner').lean();
+    const trip = await Trip.findById(booking.trip).select('name agency').populate('agency', 'owner name').lean();
     if (trip?.agency?.owner) {
       notifications.record({
         user: trip.agency.owner,
@@ -327,7 +274,12 @@ router.patch('/:id/cancel', auth, async (req, res, next) => {
       });
     }
 
-    res.json({ message: 'Booking cancelled', booking });
+    // WhatsApp bookings: the money is between the traveller and the agency.
+    const message =
+      booking.payment?.provider === 'razorpay'
+        ? 'Booking cancelled'
+        : `Booking cancelled. Refunds are handled directly by ${trip?.agency?.name || 'the agency'}.`;
+    res.json({ message, booking });
   } catch (error) {
     next(error);
   }

@@ -28,6 +28,7 @@ module.exports = [
   ['/api/regions', require('./regionHub/hub.routes')], // /:id/hub, /:id/sections/:s, /:id/spots/:k
   ['/api/regions', require('./trips/regions.routes')],
   ['/api/bookings', require('./booking/booking.routes')],
+  ['/api/points', require('./points/points.routes')],
   ['/api/passes', require('./booking/passes.routes')], // share a booking's pass with co-travellers
   ['/api/payments', require('./payments/payments.routes').router],
   ['/api/notifications', require('./notifications/notifications.routes')],
@@ -40,7 +41,6 @@ module.exports = [
   ['/api/communities', require('./communities/communities.routes')],
   ['/api/plans', require('./plans/plans.routes')],
   ['/api/facts', require('./daily/daily.routes').facts], // "Did you know?" on Home
-  ['/api/questions', require('./daily/daily.routes').questions], // Question of the day
   ['/api/daily', require('./daily/daily.routes').daily], // admin: run the 6 AM AI job now
   ['/j', require('./plans/joinPage')], // invite link web fallback (not under /api)
   ['/p', require('./booking/passJoinPage')], // pass link web fallback

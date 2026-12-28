@@ -87,7 +87,7 @@ async function forPlan(planId, viewerId) {
 }
 
 async function start(planId, userId, body = {}) {
-  const plan = await access.ownedPlan(planId, userId);
+  const plan = await access.adminPlan(planId, userId);
   if (plan.status !== 'planning') throw new HttpError(409, 'This plan is already decided');
   const ids = [...new Set(Array.isArray(body.itemIds) ? body.itemIds.map(String) : [])];
   if (ids.length < 2 || ids.length > 4 || !ids.every(access.isId)) {

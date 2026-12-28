@@ -11,6 +11,7 @@ const { asyncHandler } = require('../../shared/http');
 const plans = require('./plans.service');
 const items = require('./plans.items');
 const invites = require('./plans.invites');
+const admin = require('./plans.admin');
 const polls = require('./plans.polls');
 const inbox = require('./plans.inbox');
 
@@ -129,6 +130,38 @@ router.post(
   '/:id/polls/:pollId/vote',
   limits.pollVote,
   h((req) => polls.vote(req.params.id, req.params.pollId, req.user._id, req.body?.optionId))
+);
+
+// ── Group admin (WhatsApp-style) ──
+router.put(
+  '/:id/members/:userId/admin',
+  limits.write,
+  h((req) => admin.makeAdmin(req.params.id, req.user._id, req.params.userId))
+);
+router.delete(
+  '/:id/members/:userId/admin',
+  limits.write,
+  h((req) => admin.dismissAdmin(req.params.id, req.user._id, req.params.userId))
+);
+router.patch(
+  '/:id/settings',
+  limits.write,
+  h((req) => admin.updateSettings(req.params.id, req.user._id, req.body))
+);
+router.post(
+  '/:id/invites/reset',
+  limits.write,
+  h((req) => admin.resetInvites(req.params.id, req.user._id))
+);
+router.post(
+  '/:id/requests/:userId/approve',
+  limits.write,
+  h((req) => admin.approveRequest(req.params.id, req.user._id, req.params.userId))
+);
+router.delete(
+  '/:id/requests/:userId',
+  limits.write,
+  h((req) => admin.declineRequest(req.params.id, req.user._id, req.params.userId))
 );
 
 router.post(

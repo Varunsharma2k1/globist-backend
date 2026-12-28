@@ -17,7 +17,8 @@ const messageSchema = new mongoose.Schema(
   {
     conversation: { type: mongoose.Schema.Types.ObjectId, ref: 'Conversation', required: true },
     sender: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    kind: { type: String, enum: ['text', 'reel', 'trip', 'stay', 'image'], default: 'text' },
+    // 'system': a group notice ("Riya made Aman an admin"); `sender` = who did it.
+    kind: { type: String, enum: ['text', 'reel', 'trip', 'stay', 'image', 'system'], default: 'text' },
     text: { type: String, default: '', trim: true, maxlength: 4000 },
     reel: { type: mongoose.Schema.Types.ObjectId, ref: 'Reel' },
     trip: { type: mongoose.Schema.Types.ObjectId, ref: 'Trip' },
@@ -27,9 +28,33 @@ const messageSchema = new mongoose.Schema(
       width: { type: Number },
       height: { type: Number },
     },
+    // Emoji reactions: at most one per person (a new one replaces theirs).
+    reactions: {
+      type: [
+        {
+          _id: false,
+          user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+          emoji: { type: String, required: true },
+        },
+      ],
+      default: undefined,
+    },
+    // A reply: a small copy of the message it answers, so the quote draws
+    // without loading that message. Wiped if that message is deleted for everyone.
+    reply: {
+      message: { type: mongoose.Schema.Types.ObjectId },
+      sender: { type: mongoose.Schema.Types.ObjectId },
+      kind: { type: String },
+      text: { type: String, maxlength: 140 },
+      deleted: { type: Boolean },
+    },
+    // Edited by its sender (text only, shortly after sending): "edited" shows.
+    editedAt: { type: Date },
     // Deleted for everyone by its sender: the content is wiped (a photo's
     // file too); the app shows "This message was deleted" in its place.
     deletedAt: { type: Date },
+    // Deleted for everyone by a group admin (not its sender).
+    deletedBy: { type: mongoose.Schema.Types.ObjectId },
     // "Delete for me": hidden only for these people.
     hiddenFor: { type: [mongoose.Schema.Types.ObjectId], default: undefined },
     // Client-generated id: lets the app match its optimistic bubble to the

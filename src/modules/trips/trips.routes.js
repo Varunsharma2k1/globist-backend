@@ -1,6 +1,7 @@
 const express = require('express');
 const { PUBLIC_TRIP, PUBLIC_AGENCY, isPublicTrip, isPublicAgency, ownsAgency } = require('./trips.service');
 const router = express.Router();
+const env = require('../../config/env');
 const { platformFeePercent } = require('../booking/pricing');
 const Trip = require('./trip.model');
 const catalog = require('./catalogCache');
@@ -56,7 +57,7 @@ router.get('/:id', optionalAuth, async (req, res, next) => {
     const trip = await Trip.findById(req.params.id)
       .populate(
         'agency',
-        'name description location rating reviewCount isVerified categories imageType startingPrice owner'
+        'name description location rating reviewCount isVerified categories imageType startingPrice owner phoneVerified'
       )
       .populate('region', 'name');
 
@@ -74,6 +75,11 @@ router.get('/:id', optionalAuth, async (req, res, next) => {
     // The owner id is only needed for the check above.
     const out = trip.toObject();
     if (out.agency) delete out.agency.owner;
+    // WhatsApp mode: the Book button works only once the agency's phone is verified.
+    // (The number itself never leaves the server; see booking/requests.service.)
+    out.bookingMode = env.booking.mode;
+    out.bookingsOpen = env.booking.mode !== 'whatsapp' || Boolean(trip.agency.isVerified && trip.agency.phoneVerified);
+    if (out.agency) delete out.agency.phoneVerified;
     out.platformFeePercent = platformFeePercent(); // so the app's price summary matches the server
     res.json({ trip: out, relatedTrips });
   } catch (error) {

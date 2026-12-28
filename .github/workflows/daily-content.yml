@@ -1,4 +1,4 @@
-# Daily "Did you know?" facts + Question of the day.
+# Daily "Did you know?" facts.
 #
 # The scheduled Claude task (on Varun's Claude plan) researches the day's set
 # around 05:40 IST and starts this workflow with action=publish and the set as
@@ -22,7 +22,7 @@ on:
         options: [publish, recent, refresh]
         default: recent
       content:
-        description: 'publish: JSON { day, facts: [...], question: {...} }'
+        description: 'publish: JSON { day, facts: [...] }'
         type: string
         default: ''
       force:

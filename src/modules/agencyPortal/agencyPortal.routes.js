@@ -13,6 +13,8 @@
  *   PATCH /trips/:id          edit / publish / pause one of my trips
  *   GET   /bookings?scope=    who booked: upcoming | past | cancelled | all (&tripId=)
  *   PATCH /bookings/:id/cancel  call off an upcoming booking (traveller is told)
+ *   POST  /bookings/:id/dispute { reason } not_my_customer | not_paid | cancelled
+ *   GET   /bookings/:id/payment-proof  expiring link to the traveller's screenshot
  */
 const express = require('express');
 const { auth } = require('../../shared/middleware/auth');
@@ -22,6 +24,7 @@ const portal = require('./agencyPortal.service');
 const validate = require('./agencyPortal.validate');
 const phoneOtp = require('./phoneOtp.service');
 const payout = require('./payout.service');
+const review = require('../booking/requests.review');
 
 const router = express.Router();
 const limitWrites = rateLimit({ name: 'agency-write', max: 60 });
@@ -139,6 +142,24 @@ router.get(
     const scope = typeof req.query.scope === 'string' ? req.query.scope : 'upcoming';
     const tripId = typeof req.query.tripId === 'string' ? req.query.tripId : undefined;
     res.json(await portal.listBookings(req.user, { scope, tripId }));
+  })
+);
+
+// WhatsApp bookings: object to one ("not my customer" | "not paid" | "cancelled").
+router.post(
+  '/bookings/:id/dispute',
+  limitWrites,
+  asyncHandler(async (req, res) => {
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+    res.json(await review.dispute(req.user, req.params.id, { reason }, { cancelBooking: portal.cancelBooking }));
+  })
+);
+
+// The traveller's payment screenshot: an expiring link, this agency's bookings only.
+router.get(
+  '/bookings/:id/payment-proof',
+  asyncHandler(async (req, res) => {
+    res.json(await review.proofLink(req.user, req.params.id, { asAgency: true }));
   })
 );
 

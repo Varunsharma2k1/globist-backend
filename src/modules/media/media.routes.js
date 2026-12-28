@@ -19,7 +19,7 @@ const { asyncHandler, HttpError } = require('../../shared/http');
 const storage = require('../../infra/storage');
 const Reel = require('../reels/reel.model');
 const { queueTranscode } = require('./transcode.job');
-const { resolveAffiliation } = require('../reels/reels.service');
+const { resolveAffiliation, afterTagged, releaseSlot, releaseStaySlot } = require('../reels/reels.service');
 const places = require('../places/places.service');
 
 const router = express.Router();
@@ -113,6 +113,18 @@ router.post(
   })
 );
 
+// POST /api/media/payment-proof-upload-url { contentType, size } -> the
+// traveller's "I've paid" screenshot. PRIVATE bucket; only the booker and that
+// agency ever get a signed link (booking/requests.review.js).
+router.post(
+  '/payment-proof-upload-url',
+  auth,
+  rateLimit({ name: 'payproof-upload', max: 20 }),
+  asyncHandler(async (req, res) => {
+    res.json(await photoUploadTarget(req, 'payproof', 8 * 1024 * 1024, { bucket: 'raw' }));
+  })
+);
+
 // Dev-only: opens a private file through a signed, expiring link (the local
 // stand-in for an R2 presigned GET; disabled once R2 is configured).
 router.get(
@@ -143,7 +155,7 @@ router.put(
   asyncHandler(async (req, res) => {
     if (env.features.storage || env.isProd) throw new HttpError(404, 'Not found');
     const key = decodeURIComponent(req.params[0]);
-    if (!/^(reels|avatars|trips|posts|chat)\/[a-f0-9]{24}\/[a-f0-9]{24}\.\w+$/.test(key))
+    if (!/^(reels|avatars|trips|posts|chat|payproof)\/[a-f0-9]{24}\/[a-f0-9]{24}\.\w+$/.test(key))
       throw new HttpError(400, 'Bad key');
     if (Number(req.headers['content-length'] || 0) > MAX_BYTES) throw new HttpError(413, 'File too large');
     const file = storage.localPath(req.params.bucket, key);
@@ -195,10 +207,15 @@ router.post(
       });
     } catch (err) {
       // Two copies of the same retry raced each other: the other one won. Return its tape.
-      if (err.code !== 11000) throw err;
+      if (err.code !== 11000) {
+        if (affiliation.booking) await releaseSlot(affiliation.booking, req.user._id); // slot back
+        if (affiliation.stayBooking) await releaseStaySlot(affiliation.stayBooking);
+        throw err;
+      }
       return res.status(200).json(await Reel.findOne({ rawKey: key, user: req.user._id }));
     }
     places.warm(reel.location); // map pin for this location (background)
+    await afterTagged(reel); // tagged to a trip: slot noted + pending points
     await queueTranscode(reel);
     res.status(201).json(reel);
   })

@@ -45,8 +45,8 @@ async function addItem(planId, userId, tripId) {
 async function removeItem(planId, userId, itemId) {
   const plan = await access.planFor(planId, userId);
   const item = await itemIn(plan, itemId);
-  if (!access.same(item.addedBy, userId) && !access.isOwner(plan, userId)) {
-    throw new HttpError(403, 'Only whoever added it, or the owner, can remove it');
+  if (!access.same(item.addedBy, userId) && !access.isAdmin(plan, userId)) {
+    throw new HttpError(403, 'Only whoever added it, or a group admin, can remove it');
   }
   if (plan.decided?.item && access.same(plan.decided.item, item._id)) {
     await Plan.updateOne({ _id: plan._id }, { $set: { status: 'planning' }, $unset: { decided: 1 } });
@@ -70,9 +70,9 @@ async function vote(planId, userId, itemId, up) {
   return { voteCount: item.voteCount, myVote: item.voters.some((v) => access.same(v, userId)) };
 }
 
-/** Owner locks in a trip: everyone gets "It's decided" with a Book now link. */
+/** An admin locks in a trip: everyone gets "It's decided" with a Book now link. */
 async function decide(planId, userId, itemId) {
-  const plan = await access.ownedPlan(planId, userId);
+  const plan = await access.adminPlan(planId, userId);
   const item = await itemIn(plan, itemId);
   const trip = await Trip.findById(item.trip).select('name status').lean();
   if (!trip || !isPublicTrip(trip)) throw new HttpError(409, 'That trip is no longer available');
@@ -86,7 +86,7 @@ async function decide(planId, userId, itemId) {
 }
 
 async function undecide(planId, userId) {
-  const plan = await access.ownedPlan(planId, userId);
+  const plan = await access.adminPlan(planId, userId);
   await Plan.updateOne({ _id: plan._id }, { $set: { status: 'planning' }, $unset: { decided: 1 } });
   events.updated(plan._id, 'undecided');
   return { ok: true };

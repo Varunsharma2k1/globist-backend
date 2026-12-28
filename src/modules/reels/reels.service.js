@@ -10,12 +10,11 @@
 const mongoose = require('mongoose');
 const { HttpError } = require('../../shared/http');
 const Reel = require('./reel.model');
-const Booking = require('../booking/booking.model');
 const Agency = require('../trips/agency.model');
 const { StayBooking } = require('../stays/stay.models');
 const { todayIST } = require('../stays/stays.stock');
-const { tripFinished } = require('../booking/booking.service');
 const { remember, cache } = require('../../infra/redis');
+const tagging = require('./tagging');
 const { READ_REPLICA } = require('../../infra/mongo');
 
 // Never sent to the app: the private upload key, the tagged booking, old likes array.
@@ -30,7 +29,7 @@ async function stayAffiliation(user, stayBookingId) {
     .select('stay agency agencyCode status checkOut tapeUsedAt')
     .lean();
   if (!b) throw new HttpError(403, 'You can only tag a stay you booked');
-  if (b.status === 'cancelled' || b.status === 'pending')
+  if (!['confirmed', 'completed'].includes(b.status))
     throw new HttpError(409, 'This booking can’t be tagged', 'BOOKING_NOT_TAGGABLE');
   if (b.status !== 'completed' && b.checkOut > todayIST()) {
     throw new HttpError(
@@ -39,9 +38,14 @@ async function stayAffiliation(user, stayBookingId) {
       'TRIP_NOT_FINISHED'
     );
   }
-  if (b.tapeUsedAt || (await Reel.exists({ stayBooking: b._id, user: user._id }))) {
-    throw new HttpError(409, 'You already posted a tape for this stay', 'BOOKING_ALREADY_TAGGED');
-  }
+  const tagged = () => new HttpError(409, 'You already posted a tape for this stay', 'BOOKING_ALREADY_TAGGED');
+  if (b.tapeUsedAt || (await Reel.exists({ stayBooking: b._id, user: user._id }))) throw tagged();
+  // Claim the one tape atomically: two uploads at once can't both tag it.
+  const claimed = await StayBooking.updateOne(
+    { _id: b._id, tapeClaimedAt: { $exists: false }, status: { $in: ['confirmed', 'completed'] } },
+    { $set: { tapeClaimedAt: new Date() } }
+  );
+  if (!claimed.modifiedCount) throw tagged();
   return {
     agency: b.agency,
     agencyCode: b.agencyCode || (await Agency.codeFor(b.agency)),
@@ -69,31 +73,7 @@ async function resolveAffiliation(user, bookingId, stayBookingId) {
   if (bookingId && stayBookingId) throw new HttpError(400, 'Tag one trip or one stay, not both');
   if (stayBookingId) return stayAffiliation(user, stayBookingId);
   if (!bookingId) return { isAffiliate: false }; // plain post: no agency, whatever the client sent
-  if (typeof bookingId !== 'string' || !mongoose.isValidObjectId(bookingId)) {
-    throw new HttpError(400, 'Invalid booking');
-  }
-  const booking = await Booking.findOne({ _id: bookingId, user: user._id }).select(
-    'agency agencyCode status checkOut tapeUsedAt'
-  );
-  if (!booking) throw new HttpError(403, 'You can only tag a trip you booked');
-  // Only after the trip is over (and so can no longer be cancelled): a tape
-  // and its reward can't be earned on a booking that later gets cancelled.
-  if (!tripFinished(booking)) {
-    if (booking.status === 'cancelled' || booking.status === 'pending') {
-      throw new HttpError(409, 'This booking can’t be tagged', 'BOOKING_NOT_TAGGABLE');
-    }
-    const back = booking.checkOut ? new Date(booking.checkOut).toDateString() : 'your return date';
-    throw new HttpError(409, `You can post a tape for this trip after it ends (${back}).`, 'TRIP_NOT_FINISHED');
-  }
-  if (booking.tapeUsedAt || (await Reel.exists({ booking: booking._id, user: user._id }))) {
-    throw new HttpError(409, 'You already posted a tape for this trip', 'BOOKING_ALREADY_TAGGED');
-  }
-  return {
-    agency: booking.agency,
-    agencyCode: booking.agencyCode || (await Agency.codeFor(booking.agency)),
-    booking: booking._id,
-    isAffiliate: true,
-  };
+  return tagging.tripAffiliation(user, bookingId); // one slot per person on the booking
 }
 
 /**
@@ -218,6 +198,9 @@ module.exports = {
   trendingReels,
   userReels,
   resolveAffiliation,
+  afterTagged: tagging.afterTagged,
+  releaseSlot: tagging.releaseSlot,
+  releaseStaySlot: tagging.releaseStaySlot,
   agencyReels,
   stayReels,
   tapeStats,

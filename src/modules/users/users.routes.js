@@ -139,14 +139,17 @@ router.get('/wallet', auth, async (req, res, next) => {
     const currentTier = tierThresholds[user.explorerTier];
     const progress = currentTier.needed ? Math.min((user.stats.bookingsInspired / currentTier.needed) * 100, 100) : 100;
 
+    // Points live in the points module now (the old balance was moved there once).
+    const pts = await require('../points/points.service').summary(req.user._id);
     res.json({
-      referralPoints: user.referralPoints,
+      referralPoints: pts.available,
+      pendingPoints: pts.pending,
       explorerTier: user.explorerTier,
       bookingsInspired: user.stats.bookingsInspired,
       nextTier: currentTier.next,
       nextTierNeeded: currentTier.needed,
       progress: Math.round(progress),
-      pointsValue: user.referralPoints, // 1 point = ₹1
+      // Points are not money (no ₹ value): see /api/points.
     });
   } catch (error) {
     next(error);

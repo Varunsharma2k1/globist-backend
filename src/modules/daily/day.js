@@ -1,5 +1,5 @@
 /**
- * The "content day" for Question of the day and "Did you know?" facts.
+ * The "content day" for "Did you know?" facts.
  * It turns over at 6 AM India time, not midnight, so the new set lands when
  * people wake up: before 06:00 IST you still get yesterday's set.
  */

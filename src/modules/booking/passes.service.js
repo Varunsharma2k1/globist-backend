@@ -36,7 +36,7 @@ const companionsOf = (b) => (b.companions || []).map((c) => person(c.user)).filt
 
 function assertOpen(b) {
   if (b.status === 'cancelled') throw new HttpError(410, 'This trip was cancelled');
-  if (!['confirmed', 'pending'].includes(b.status) || b.checkOut <= new Date()) {
+  if (!['confirmed', 'pending', 'requested'].includes(b.status) || b.checkOut <= new Date()) {
     throw new HttpError(410, 'This trip has already ended');
   }
 }
@@ -154,7 +154,7 @@ async function shared(userId, { limit, before } = {}) {
     .populate('user', 'name avatar')
     .populate('companions.user', 'name avatar');
   const items = rows.slice(0, n).map((b) => {
-    const t = ticketFields(b);
+    const t = ticketFields(b, userId);
     return {
       _id: b._id,
       role: 'companion',

@@ -10,6 +10,7 @@ const { Plan, PlanItem, PlanInvite, PlanPoll, LIMITS } = require('./plan.models'
 const access = require('./plans.access');
 const events = require('./plans.events');
 const polls = require('./plans.polls');
+const admin = require('./plans.admin');
 
 const USER = 'name avatar';
 const TRIP = 'name pricePerPerson occupancyPricing duration photos imageType departures nextSlot agency region status';
@@ -17,7 +18,9 @@ const TRIP = 'name pricePerPerson occupancyPricing duration photos imageType dep
 /** One plan as a member sees it. */
 async function shape(plan, viewerId) {
   const p = plan.toObject ? plan.toObject() : plan;
-  const [members, items, poll] = await Promise.all([
+  const myRole = access.roleOf(p, viewerId);
+  const amAdmin = myRole === 'owner' || myRole === 'admin';
+  const [members, items, poll, requests] = await Promise.all([
     Plan.populate(p, { path: 'members.user', select: USER }).then((x) => x.members),
     PlanItem.find({ plan: p._id })
       .sort({ voteCount: -1, createdAt: 1 })
@@ -25,7 +28,19 @@ async function shape(plan, viewerId) {
       .populate('addedBy', USER)
       .lean(),
     polls.forPlan(p._id, viewerId),
+    // Join requests: admins only.
+    amAdmin && p.requests?.length
+      ? Plan.populate({ requests: p.requests.map((r) => ({ ...r })) }, { path: 'requests.user', select: USER }).then(
+          (x) => x.requests
+        )
+      : [],
   ]);
+  const settings = {
+    editInfo: p.settings?.editInfo || 'all',
+    sendMessages: p.settings?.sendMessages || 'all',
+    addMembers: p.settings?.addMembers || 'all',
+    approveMembers: Boolean(p.settings?.approveMembers),
+  };
   return {
     _id: p._id,
     title: p.title,
@@ -34,14 +49,37 @@ async function shape(plan, viewerId) {
     status: p.status,
     decided: p.decided?.item ? p.decided : null,
     conversation: p.conversation,
+    description: p.description || '',
     isOwner: access.same(p.owner, viewerId),
+    myRole,
+    isAdmin: amAdmin,
+    settings,
+    // What I may do, worked out here so the app never guesses.
+    can: {
+      editInfo: amAdmin || settings.editInfo === 'all',
+      sendMessages: amAdmin || settings.sendMessages === 'all',
+      addMembers: amAdmin || settings.addMembers === 'all',
+    },
+    requests: (requests || [])
+      .filter((r) => r.user)
+      .map((r) => ({ _id: r.user._id, name: r.user.name, avatar: r.user.avatar, at: r.at })),
     limits: { members: LIMITS.members, items: LIMITS.itemsPerPlan },
     members: members
       .filter((m) => m.user)
-      .map((m) => ({ _id: m.user._id, name: m.user.name, avatar: m.user.avatar, role: m.role })),
+      .map((m) => ({
+        _id: m.user._id,
+        name: m.user.name,
+        avatar: m.user.avatar,
+        role: access.same(m.user._id, p.owner) ? 'owner' : m.role === 'admin' ? 'admin' : 'member',
+      })),
     items: items
       .filter((i) => i.trip && isPublicTrip(i.trip))
-      .map(({ voters, ...i }) => ({ ...i, myVote: voters.some((v) => access.same(v, viewerId)) })),
+      // voterIds: members only see this, and only for members (faces on the vote).
+      .map(({ voters, ...i }) => ({
+        ...i,
+        myVote: voters.some((v) => access.same(v, viewerId)),
+        voterIds: voters.map(String),
+      })),
     poll,
     updatedAt: p.updatedAt,
   };
@@ -96,12 +134,23 @@ async function create(user, body = {}) {
 
 const get = async (planId, userId) => shape(await access.planFor(planId, userId), userId);
 
+/** Name, description and trip prefs: everyone, or admins only (settings.editInfo). */
 async function update(planId, userId, body = {}) {
-  const plan = await access.ownedPlan(planId, userId);
+  const plan = await access.planFor(planId, userId);
+  if (!access.allowed(plan, userId, 'editInfo')) throw new HttpError(403, 'Only group admins can edit the group info');
+  const oldTitle = plan.title;
+  const oldDescription = plan.description || '';
   if (body.title !== undefined) plan.title = access.cleanTitle(body.title);
+  if (body.description !== undefined) plan.description = access.cleanDescription(body.description);
   if (body.prefs !== undefined) plan.prefs = access.cleanPrefs(body.prefs);
   await plan.save();
-  if (body.title !== undefined) await chat.setGroupMembers(plan._id, { title: plan.title });
+  if (plan.title !== oldTitle) {
+    await chat.setGroupMembers(plan._id, { title: plan.title });
+    await admin.notice(plan, userId, { text: (n) => `${n(userId)} changed the group name to “${plan.title}”` });
+  }
+  if ((plan.description || '') !== oldDescription) {
+    await admin.notice(plan, userId, { text: (n) => `${n(userId)} changed the group description` });
+  }
   events.updated(plan._id, 'renamed');
   return shape(plan, userId);
 }
@@ -116,9 +165,8 @@ async function archive(planId, userId) {
   return { ok: true };
 }
 
-/** Takes `memberId` out of the plan and its chat. Owner can't be removed. */
+/** Takes `memberId` out of the plan and its chat. */
 async function dropMember(plan, memberId) {
-  if (access.same(plan.owner, memberId)) throw new HttpError(400, 'The owner can’t leave; archive the plan instead');
   const res = await Plan.updateOne({ _id: plan._id }, { $pull: { members: { user: memberId } } });
   if (!res.modifiedCount) throw new HttpError(404, 'Not a member');
   await Promise.all([
@@ -128,20 +176,33 @@ async function dropMember(plan, memberId) {
   ]);
 }
 
+/**
+ * Leave the group. The creator can leave too, as long as someone stays: the
+ * group passes to the longest-standing admin (or member), like WhatsApp.
+ */
 async function leave(planId, userId) {
   const plan = await access.planFor(planId, userId);
+  if (access.isOwner(plan, userId)) {
+    const next = await admin.handOver(plan, userId);
+    if (!next) throw new HttpError(400, 'You’re the only one in this group. Delete the group instead.');
+  }
   await dropMember(plan, userId);
   events.removed(plan, userId, false);
   events.updated(plan._id, 'member_left');
+  await admin.notice(plan, userId, { text: (n) => `${n(userId)} left` });
   return { ok: true };
 }
 
-async function removeMember(planId, ownerId, memberId) {
+/** An admin removes someone (anyone but the group's creator). */
+async function removeMember(planId, actorId, memberId) {
   if (!access.isId(memberId)) throw new HttpError(404, 'Not a member');
-  const plan = await access.ownedPlan(planId, ownerId);
+  const plan = await access.adminPlan(planId, actorId);
+  if (access.isOwner(plan, memberId)) throw new HttpError(403, 'The group’s creator can’t be removed');
+  if (access.same(actorId, memberId)) throw new HttpError(400, 'Use Exit group to leave');
   await dropMember(plan, memberId);
   events.removed(plan, memberId, true);
-  events.updated(plan._id, 'member_left');
+  events.updated(plan._id, 'member_removed');
+  await admin.notice(plan, actorId, { ids: [memberId], text: (n) => `${n(actorId)} removed ${n(memberId)}` });
   return { ok: true };
 }
 
